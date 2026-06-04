@@ -28,7 +28,7 @@ type Metrics struct {
 
 // NewMetrics builds a Cloud Monitoring client for a project.
 func NewMetrics(ctx context.Context, project string) (*Metrics, error) {
-	c, err := monitoring.NewMetricClient(ctx)
+	c, err := monitoring.NewMetricClient(ctx, clientOptions()...)
 	if err != nil {
 		return nil, fmt.Errorf("monitoring client: %w", err)
 	}

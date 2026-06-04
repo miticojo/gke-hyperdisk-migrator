@@ -45,15 +45,16 @@ type Compute struct {
 
 // NewCompute builds a Compute client for a project.
 func NewCompute(ctx context.Context, project string) (*Compute, error) {
-	disks, err := compute.NewDisksRESTClient(ctx)
+	opts := clientOptions()
+	disks, err := compute.NewDisksRESTClient(ctx, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("disks client: %w", err)
 	}
-	regDisks, err := compute.NewRegionDisksRESTClient(ctx)
+	regDisks, err := compute.NewRegionDisksRESTClient(ctx, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("region disks client: %w", err)
 	}
-	snaps, err := compute.NewSnapshotsRESTClient(ctx)
+	snaps, err := compute.NewSnapshotsRESTClient(ctx, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("snapshots client: %w", err)
 	}
