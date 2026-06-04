@@ -3,7 +3,7 @@ package verify
 import (
 	"testing"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
 )
 
 func TestResult_Defaults(t *testing.T) {

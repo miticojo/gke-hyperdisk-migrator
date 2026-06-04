@@ -11,9 +11,9 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/gcp"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/k8s"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/gcp"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/k8s"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
 )
 
 // Result captures the verification outcome for one item.

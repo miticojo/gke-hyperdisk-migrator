@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os/exec"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
 )
 
 // convertItem runs the in-place conversion state machine. It shares steps 1–3

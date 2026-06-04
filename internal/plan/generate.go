@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/classify"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/inventory"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/sizing"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/classify"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/inventory"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/sizing"
 )
 
 // GenerateOptions controls plan generation.

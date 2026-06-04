@@ -10,9 +10,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/gcp"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/k8s"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/gcp"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/k8s"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
 )
 
 const (

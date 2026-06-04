@@ -11,11 +11,11 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/classify"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/gcp"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/k8s"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/operator"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/classify"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/gcp"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/k8s"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/operator"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
 )
 
 // Options controls execution behaviour.

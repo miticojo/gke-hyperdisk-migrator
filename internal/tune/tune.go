@@ -12,7 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/k8s"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/k8s"
 )
 
 // Options configures the tune operation.

@@ -6,10 +6,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/cleanup"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/gcp"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/k8s"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/cleanup"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/gcp"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/k8s"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
 )
 
 var cleanupFlags struct {

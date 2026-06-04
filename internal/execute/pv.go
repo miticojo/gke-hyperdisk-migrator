@@ -7,7 +7,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
 )
 
 func buildStaticPVPVC(item *plan.Item, tiers []plan.PerfTier, project string) (*corev1.PersistentVolume, *corev1.PersistentVolumeClaim) {

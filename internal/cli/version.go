@@ -9,9 +9,9 @@ import (
 
 // Build metadata, injected at build time via -ldflags:
 //
-//	-X github.com/giorgioc/gke-hyperdisk-migrator/internal/cli.version=v0.1.0
-//	-X github.com/giorgioc/gke-hyperdisk-migrator/internal/cli.commit=<sha>
-//	-X github.com/giorgioc/gke-hyperdisk-migrator/internal/cli.date=<iso8601>
+//	-X github.com/miticojo/gke-hyperdisk-migrator/internal/cli.version=v0.1.0
+//	-X github.com/miticojo/gke-hyperdisk-migrator/internal/cli.commit=<sha>
+//	-X github.com/miticojo/gke-hyperdisk-migrator/internal/cli.date=<iso8601>
 var (
 	version = "dev"
 	commit  = "none"

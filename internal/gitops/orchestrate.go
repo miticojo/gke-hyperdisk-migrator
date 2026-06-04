@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/execute"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/k8s"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/execute"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/k8s"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
 )
 
 const (

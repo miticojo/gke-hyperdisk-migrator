@@ -11,7 +11,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/k8s"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/k8s"
 )
 
 // Config holds the parameters needed to run e2e tests. It is populated from

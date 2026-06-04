@@ -47,13 +47,13 @@ migrator cleanup    →  Delete source disks after validation
 ### Installation
 
 ```bash
-go install github.com/giorgioc/gke-hyperdisk-migrator/cmd/migrator@latest
+go install github.com/miticojo/gke-hyperdisk-migrator/cmd/migrator@latest
 ```
 
 Or build from source:
 
 ```bash
-git clone https://github.com/giorgioc/gke-hyperdisk-migrator
+git clone https://github.com/miticojo/gke-hyperdisk-migrator
 cd gke-hyperdisk-migrator
 make build    # produces ./bin/migrator
 ```

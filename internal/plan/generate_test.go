@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/inventory"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/inventory"
 )
 
 func fixedNow() time.Time { return time.Date(2026, 6, 4, 10, 0, 0, 0, time.UTC) }

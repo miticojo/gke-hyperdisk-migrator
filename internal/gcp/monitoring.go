@@ -12,7 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/sizing"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/sizing"
 )
 
 // alignment60s is the per-series alignment period for rate aggregation.

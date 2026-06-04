@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/k8s"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/k8s"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
 )
 
 // Mode is the GitOps coordination mode.

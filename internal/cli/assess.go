@@ -8,11 +8,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/assess"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/gcp"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/inventory"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/k8s"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/sizing"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/assess"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/gcp"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/inventory"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/k8s"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/sizing"
 )
 
 var assessFlags struct {

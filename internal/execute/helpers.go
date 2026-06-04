@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/tune"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/tune"
 )
 
 // ensureTierVAC creates the VolumeAttributesClass for the item's performance

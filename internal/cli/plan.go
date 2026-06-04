@@ -8,9 +8,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/inventory"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/sizing"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/inventory"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/sizing"
 )
 
 var planFlags struct {

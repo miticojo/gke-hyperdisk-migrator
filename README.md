@@ -1,7 +1,7 @@
 # GKE PD → Hyperdisk Migrator
 
-[![CI](https://github.com/giorgioc/gke-hyperdisk-migrator/actions/workflows/ci.yml/badge.svg)](https://github.com/giorgioc/gke-hyperdisk-migrator/actions)
-[![Go Report Card](https://goreportcard.com/badge/github.com/giorgioc/gke-hyperdisk-migrator)](https://goreportcard.com/report/github.com/giorgioc/gke-hyperdisk-migrator)
+[![CI](https://github.com/miticojo/gke-hyperdisk-migrator/actions/workflows/ci.yml/badge.svg)](https://github.com/miticojo/gke-hyperdisk-migrator/actions)
+[![Go Report Card](https://goreportcard.com/badge/github.com/miticojo/gke-hyperdisk-migrator)](https://goreportcard.com/report/github.com/miticojo/gke-hyperdisk-migrator)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 CLI in Go per la migrazione non distruttiva di workload GKE da **Persistent Disk** (nodi N2/N2D) a **Hyperdisk** (nodi N4/N4D/N4A). Il disco sorgente rimane intatto e riattaccabile fino a validazione superata.
@@ -20,7 +20,7 @@ I nodi N4/N4D/N4A non supportano Persistent Disk: parlano solo Hyperdisk. Sposta
 
 ## Installazione
 
-**Binario pre-compilato (consigliato)** — scarica dall'ultima [release](https://github.com/giorgioc/gke-hyperdisk-migrator/releases) l'archivio per la tua piattaforma (macOS arm64/x64, Linux arm64/x64), verifica il checksum e mettilo nel PATH:
+**Binario pre-compilato (consigliato)** — scarica dall'ultima [release](https://github.com/miticojo/gke-hyperdisk-migrator/releases) l'archivio per la tua piattaforma (macOS arm64/x64, Linux arm64/x64), verifica il checksum e mettilo nel PATH:
 
 ```bash
 tar xzf migrator_v0.1.0_darwin_arm64.tar.gz
@@ -31,7 +31,7 @@ migrator version
 **Da sorgente:**
 
 ```bash
-go install github.com/giorgioc/gke-hyperdisk-migrator/cmd/migrator@latest
+go install github.com/miticojo/gke-hyperdisk-migrator/cmd/migrator@latest
 # oppure:
 make build              # → ./bin/migrator
 make release VERSION=v0.1.0   # → ./dist/*.tar.gz + checksums.txt (tutte le piattaforme)

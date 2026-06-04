@@ -24,11 +24,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/assess"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/execute"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/gcp"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/gitops"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/assess"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/execute"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/gcp"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/gitops"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
 )
 
 func TestConfigSyncSuspend(t *testing.T) {

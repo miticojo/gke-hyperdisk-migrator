@@ -1,5 +1,5 @@
 BINARY := migrator
-PKG := github.com/giorgioc/gke-hyperdisk-migrator
+PKG := github.com/miticojo/gke-hyperdisk-migrator
 BIN_DIR := bin
 DIST_DIR := dist
 

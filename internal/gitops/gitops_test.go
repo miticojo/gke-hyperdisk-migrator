@@ -3,7 +3,7 @@ package gitops
 import (
 	"testing"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
 )
 
 func TestSplitOwner_NamespaceName(t *testing.T) {

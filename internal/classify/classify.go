@@ -4,7 +4,7 @@
 package classify
 
 import (
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/inventory"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/inventory"
 )
 
 // Strategy is the migration strategy assigned to a volume.

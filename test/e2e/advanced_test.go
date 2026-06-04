@@ -23,13 +23,13 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/assess"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/execute"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/gcp"
-	k8sclient "github.com/giorgioc/gke-hyperdisk-migrator/internal/k8s"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/rollback"
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/verify"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/assess"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/execute"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/gcp"
+	k8sclient "github.com/miticojo/gke-hyperdisk-migrator/internal/k8s"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/rollback"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/verify"
 )
 
 // ── TestRollbackCopyMigrate ──────────────────────────────────────────────────

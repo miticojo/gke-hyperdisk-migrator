@@ -1,4 +1,4 @@
-module github.com/giorgioc/gke-hyperdisk-migrator
+module github.com/miticojo/gke-hyperdisk-migrator
 
 go 1.26.2
 

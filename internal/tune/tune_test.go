@@ -3,7 +3,7 @@ package tune
 import (
 	"testing"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
 )
 
 func TestVACNameFormat(t *testing.T) {

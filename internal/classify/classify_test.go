@@ -3,7 +3,7 @@ package classify
 import (
 	"testing"
 
-	"github.com/giorgioc/gke-hyperdisk-migrator/internal/inventory"
+	"github.com/miticojo/gke-hyperdisk-migrator/internal/inventory"
 )
 
 func zonalRWO() inventory.Volume {
