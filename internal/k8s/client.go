@@ -87,6 +87,22 @@ func (c *Client) ListPodsForPVC(ctx context.Context, namespace, pvc string) ([]c
 	return out, nil
 }
 
+// GetRootSyncRepo reads the git repository URL from the single Config Sync
+// RootSync (config-management-system/root-sync). Used by assess to populate the
+// GitOps repo so the suspend/PR flow knows where to commit.
+func (c *Client) GetRootSyncRepo(ctx context.Context) (string, error) {
+	gvr := schema.GroupVersionResource{Group: "configsync.gke.io", Version: "v1beta1", Resource: "rootsyncs"}
+	obj, err := c.Dynamic.Resource(gvr).Namespace("config-management-system").Get(ctx, "root-sync", metav1.GetOptions{})
+	if err != nil {
+		return "", fmt.Errorf("get rootsync: %w", err)
+	}
+	repo, _, err := unstructured.NestedString(obj.Object, "spec", "git", "repo")
+	if err != nil {
+		return "", err
+	}
+	return repo, nil
+}
+
 // ListNodeNamesByPool returns the names of all nodes belonging to a GKE node
 // pool, used by the nodepool-drain rollout endgame.
 func (c *Client) ListNodeNamesByPool(ctx context.Context, pool string) ([]string, error) {

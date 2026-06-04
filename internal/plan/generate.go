@@ -17,6 +17,9 @@ type GenerateOptions struct {
 	Tiers          []sizing.Tier
 	Rollout        Rollout
 	Gates          Gates
+	// GitOpsMode is the coordination mode (suspend|pr) written onto GitOps-managed
+	// items; empty leaves it unset.
+	GitOpsMode string
 	// Now is injectable for deterministic tests; defaults to time.Now().
 	Now func() time.Time
 }
@@ -91,6 +94,16 @@ func buildItem(v inventory.Volume, opts GenerateOptions, tiers []sizing.Tier) It
 	if v.Operator != nil {
 		item.OperatorGVK = v.Operator.GVK
 		item.OperatorName = v.Operator.Name
+	}
+
+	if v.GitOps != nil && v.GitOps.Controller != "" && v.GitOps.Controller != "none" {
+		item.GitOps = &GitOps{
+			Controller: v.GitOps.Controller,
+			Owner:      v.GitOps.Owner,
+			Repo:       v.GitOps.Repo,
+			Path:       v.GitOps.Path,
+			Mode:       opts.GitOpsMode,
+		}
 	}
 
 	// Stop / manual-review and no-op items carry no actionable target.

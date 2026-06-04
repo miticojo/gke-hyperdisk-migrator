@@ -169,12 +169,44 @@ func correlateWorkload(ctx context.Context, kc *k8s.Client, pvc *corev1.Persiste
 		vol.Operator = &inventory.OperatorRef{GVK: gvk, Name: opName, Known: operator.Known(gvk)}
 	}
 
-	// GitOps detection from pod template labels/annotations (best-effort).
-	owner := gitops.Detect(pod.Labels, pod.Annotations)
+	// GitOps detection: Config Sync / ArgoCD / Flux stamp their labels and
+	// annotations on the WORKLOAD object (Deployment), not on the pod, so detect
+	// from the owning Deployment's metadata. Falls back to pod metadata.
+	dLabels, dAnnotations := pod.Labels, pod.Annotations
+	srcPath := ""
+	if kind == "Deployment" && name != "" {
+		if d, derr := kc.GetDeployment(ctx, pvc.Namespace, name); derr == nil {
+			dLabels, dAnnotations = d.Labels, d.Annotations
+			srcPath = d.Annotations["configmanagement.gke.io/source-path"]
+		}
+	}
+	owner := gitops.Detect(dLabels, dAnnotations)
 	if owner.Controller != gitops.None {
-		vol.GitOps = &inventory.GitOpsOwner{Controller: string(owner.Controller), Owner: owner.Owner}
+		g := &inventory.GitOpsOwner{Controller: string(owner.Controller), Owner: owner.Owner}
+		if owner.Controller == gitops.ConfigSync {
+			// Path = directory of the managing manifest; Repo from the RootSync.
+			if srcPath != "" {
+				g.Path = pathDir(srcPath)
+			}
+			if repo, rerr := kc.GetRootSyncRepo(ctx); rerr == nil {
+				g.Repo = repo
+			}
+			if g.Owner == "" {
+				g.Owner = "root-sync"
+			}
+		}
+		vol.GitOps = g
 	}
 	return nil
+}
+
+// pathDir returns the directory portion of a manifest source path
+// (e.g. "config/deployment.yaml" → "config").
+func pathDir(p string) string {
+	if i := strings.LastIndex(p, "/"); i >= 0 {
+		return p[:i]
+	}
+	return ""
 }
 
 // topWorkload resolves a pod's controller to a workload kind/name. A ReplicaSet

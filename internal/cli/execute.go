@@ -8,6 +8,7 @@ import (
 
 	"github.com/giorgioc/gke-hyperdisk-migrator/internal/execute"
 	"github.com/giorgioc/gke-hyperdisk-migrator/internal/gcp"
+	"github.com/giorgioc/gke-hyperdisk-migrator/internal/gitops"
 	"github.com/giorgioc/gke-hyperdisk-migrator/internal/k8s"
 	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
 )
@@ -16,6 +17,7 @@ var executeFlags struct {
 	planPath string
 	dryRun   bool
 	apply    bool
+	gitops   string // "", suspend, pr
 }
 
 var executeCmd = &cobra.Command{
@@ -52,6 +54,15 @@ The source disk remains intact until cleanup.`,
 		}
 		defer compute.Close()
 
+		// GitOps suspend mode: pause reconciliation on managed workloads before
+		// the imperative migration so the controller does not revert the cutover
+		// (docs/design.md §9.2). Resume + commit happens after.
+		if executeFlags.gitops == "suspend" && !executeFlags.dryRun {
+			if err := gitops.SuspendPause(ctx, kc, p); err != nil {
+				return fmt.Errorf("gitops suspend: %w", err)
+			}
+		}
+
 		exec := execute.New(kc, compute, p, execute.Options{
 			DryRun:         executeFlags.dryRun,
 			StatusCallback: savePlanCallback(executeFlags.planPath),
@@ -60,9 +71,18 @@ The source disk remains intact until cleanup.`,
 		updated, err := exec.Run(ctx)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "execute error: %v\n", err)
-			// Save partial progress.
 			_ = savePlanCallback(executeFlags.planPath)(updated)
 			return err
+		}
+
+		// GitOps suspend: commit the final state to Git, then hand the workload
+		// back to the reconciler with git already matching the cluster.
+		if executeFlags.gitops == "suspend" && !executeFlags.dryRun {
+			if err := gitops.ResumeCommit(ctx, kc, updated); err != nil {
+				fmt.Fprintf(os.Stderr, "gitops resume error: %v\n", err)
+				_ = savePlanCallback(executeFlags.planPath)(updated)
+				return err
+			}
 		}
 
 		_ = savePlanCallback(executeFlags.planPath)(updated)
@@ -103,4 +123,5 @@ func init() {
 	executeCmd.Flags().BoolVar(&executeFlags.dryRun, "dry-run", true, "Validate without applying changes (set to false or use --apply to run for real)")
 	// --apply is the user-visible alias: "migrator execute --apply" reads naturally.
 	executeCmd.Flags().BoolVarP(&executeFlags.apply, "apply", "", false, "Apply changes for real (alias for --dry-run=false)")
+	executeCmd.Flags().StringVar(&executeFlags.gitops, "gitops", "", "GitOps coordination mode for managed workloads: suspend (pause→migrate→commit→resume). [experimental]")
 }

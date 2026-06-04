@@ -194,6 +194,25 @@ func (c *Client) PatchStatefulSetNodeSelector(ctx context.Context, namespace, na
 	return nil
 }
 
+// SetConfigSyncManaged flips the Config Sync object-level management annotation
+// (configmanagement.gke.io/managed) on a Deployment. Setting it to "disabled"
+// makes Config Sync stop reconciling the object so the migrator's imperative
+// cutover is not reverted (docs/design.md §9.3). Passing managed="" removes the
+// annotation, handing the object back to Config Sync.
+func (c *Client) SetConfigSyncManaged(ctx context.Context, namespace, deploy, managed string) error {
+	var ann string
+	if managed == "" {
+		ann = `{"metadata":{"annotations":{"configmanagement.gke.io/managed":null}}}`
+	} else {
+		ann = fmt.Sprintf(`{"metadata":{"annotations":{"configmanagement.gke.io/managed":%q}}}`, managed)
+	}
+	_, err := c.Typed.AppsV1().Deployments(namespace).Patch(ctx, deploy, types.StrategicMergePatchType, []byte(ann), metav1.PatchOptions{})
+	if err != nil {
+		return fmt.Errorf("set configsync managed=%q on %s/%s: %w", managed, namespace, deploy, err)
+	}
+	return nil
+}
+
 // RetainPV patches a PersistentVolume's reclaim policy to Retain so deleting its
 // bound PVC does not delete the backing Compute disk. Used before deleting a
 // StatefulSet-managed source PVC to preserve the non-destructive guarantee.

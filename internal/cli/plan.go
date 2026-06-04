@@ -48,7 +48,18 @@ versioned in Git, and approved via PR before any execution.`,
 
 		tiers := sizing.DefaultTiers()
 
-		scope := plan.Scope{Type: planFlags.scopeType, Selector: planFlags.scopeSelector}
+		// Default the scope selector sensibly: for a namespace scope with no
+		// explicit selector, use the -n namespace; for cluster/empty scope no
+		// selector is needed. Without this a "namespace" scope with an empty
+		// selector matches nothing and execute migrates zero items.
+		scopeSelector := planFlags.scopeSelector
+		if scopeSelector == "" && planFlags.scopeType == "namespace" {
+			scopeSelector = rootFlags.namespace
+		}
+		if planFlags.scopeType == "namespace" && scopeSelector == "" {
+			return fmt.Errorf("scope-type=namespace requires -n <namespace> or --scope-selector")
+		}
+		scope := plan.Scope{Type: planFlags.scopeType, Selector: scopeSelector}
 
 		rollout := plan.Rollout{
 			Scope:          scope,
