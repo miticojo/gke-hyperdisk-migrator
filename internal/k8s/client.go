@@ -101,28 +101,24 @@ func (c *Client) GetNodePool(ctx context.Context, nodeName string) (string, stri
 	return pool, machine, nil
 }
 
-// ScaleDeployment sets the replica count of a Deployment.
+// ScaleDeployment sets the replica count of a Deployment. It uses a
+// strategic-merge patch on spec.replicas rather than the scale subresource's
+// read-then-update so it never fails with an optimistic-concurrency conflict
+// when the object was modified by a preceding step (e.g. the cutover patch).
 func (c *Client) ScaleDeployment(ctx context.Context, namespace, name string, replicas int32) error {
-	s, err := c.Typed.AppsV1().Deployments(namespace).GetScale(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("get scale %s/%s: %w", namespace, name, err)
-	}
-	s.Spec.Replicas = replicas
-	_, err = c.Typed.AppsV1().Deployments(namespace).UpdateScale(ctx, name, s, metav1.UpdateOptions{})
+	patch := []byte(fmt.Sprintf(`{"spec":{"replicas":%d}}`, replicas))
+	_, err := c.Typed.AppsV1().Deployments(namespace).Patch(ctx, name, types.StrategicMergePatchType, patch, metav1.PatchOptions{})
 	if err != nil {
 		return fmt.Errorf("scale %s/%s to %d: %w", namespace, name, replicas, err)
 	}
 	return nil
 }
 
-// ScaleStatefulSet sets the replica count of a StatefulSet.
+// ScaleStatefulSet sets the replica count of a StatefulSet via a
+// strategic-merge patch (conflict-free, see ScaleDeployment).
 func (c *Client) ScaleStatefulSet(ctx context.Context, namespace, name string, replicas int32) error {
-	s, err := c.Typed.AppsV1().StatefulSets(namespace).GetScale(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("get scale %s/%s: %w", namespace, name, err)
-	}
-	s.Spec.Replicas = replicas
-	_, err = c.Typed.AppsV1().StatefulSets(namespace).UpdateScale(ctx, name, s, metav1.UpdateOptions{})
+	patch := []byte(fmt.Sprintf(`{"spec":{"replicas":%d}}`, replicas))
+	_, err := c.Typed.AppsV1().StatefulSets(namespace).Patch(ctx, name, types.StrategicMergePatchType, patch, metav1.PatchOptions{})
 	if err != nil {
 		return fmt.Errorf("scale statefulset %s/%s to %d: %w", namespace, name, replicas, err)
 	}
