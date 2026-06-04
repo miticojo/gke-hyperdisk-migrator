@@ -1,6 +1,7 @@
 package execute
 
 import (
+	"context"
 	"testing"
 
 	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
@@ -224,7 +225,7 @@ func TestSelectItems_ScopeFilter(t *testing.T) {
 		},
 	}
 	e := &Executor{plan: p}
-	indices := e.selectItemIndices()
+	indices := e.selectItemIndices(context.Background())
 	if len(indices) != 1 {
 		t.Fatalf("expected 1 matching item (prod + planned), got %d", len(indices))
 	}
@@ -245,7 +246,7 @@ func TestSelectItems_OrdinalOrder(t *testing.T) {
 		},
 	}
 	e := &Executor{plan: p}
-	indices := e.selectItemIndices()
+	indices := e.selectItemIndices(context.Background())
 	if len(indices) != 3 {
 		t.Fatalf("expected 3 items, got %d", len(indices))
 	}
@@ -271,7 +272,7 @@ func TestSelectItems_SkipsNonPlanned(t *testing.T) {
 		},
 	}
 	e := &Executor{plan: p}
-	indices := e.selectItemIndices()
+	indices := e.selectItemIndices(context.Background())
 	if len(indices) != 1 {
 		t.Fatalf("expected 1 planned item, got %d", len(indices))
 	}
@@ -298,7 +299,7 @@ func TestMatchesScope(t *testing.T) {
 	e := &Executor{plan: plan.Plan{Rollout: plan.Rollout{Scope: plan.Scope{}}}}
 	for _, tt := range tests {
 		e.plan.Rollout.Scope = plan.Scope{Type: tt.scopeType, Selector: tt.selector}
-		got := e.matchesScope(tt.item)
+		got := e.matchesScope(context.Background(), tt.item)
 		if got != tt.want {
 			t.Errorf("%s: matchesScope(%+v) = %v, want %v", tt.name, tt.item, got, tt.want)
 		}

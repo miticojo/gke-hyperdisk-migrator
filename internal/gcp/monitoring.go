@@ -26,6 +26,11 @@ type Metrics struct {
 	client  *monitoring.MetricClient
 }
 
+// retryCall wraps fn with exponential backoff for transient Monitoring errors.
+func (m *Metrics) retryCall(ctx context.Context, fn func(context.Context) error) error {
+	return retry(ctx, fn)
+}
+
 // NewMetrics builds a Cloud Monitoring client for a project.
 func NewMetrics(ctx context.Context, project string) (*Metrics, error) {
 	c, err := monitoring.NewMetricClient(ctx, clientOptions()...)
@@ -90,37 +95,41 @@ func (m *Metrics) ObservedUsage(ctx context.Context, diskName string, window tim
 // aggregate fetches a metric for a disk, aligned to per-second rate, and returns
 // the per-point values keyed by point end time.
 func (m *Metrics) aggregate(ctx context.Context, metricType, diskName string, start, end time.Time) (map[int64]float64, error) {
-	filter := fmt.Sprintf(`metric.type = %q AND metric.labels.device_name = %q`, metricType, diskName)
-	req := &monitoringpb.ListTimeSeriesRequest{
-		Name:   "projects/" + m.project,
-		Filter: filter,
-		Interval: &monitoringpb.TimeInterval{
-			StartTime: timestamppb.New(start),
-			EndTime:   timestamppb.New(end),
-		},
-		Aggregation: &monitoringpb.Aggregation{
-			AlignmentPeriod:    alignment60s,
-			PerSeriesAligner:   monitoringpb.Aggregation_ALIGN_RATE,
-			CrossSeriesReducer: monitoringpb.Aggregation_REDUCE_SUM,
-		},
-		View: monitoringpb.ListTimeSeriesRequest_FULL,
-	}
-	out := map[int64]float64{}
-	it := m.client.ListTimeSeries(ctx, req)
-	for {
-		ts, err := it.Next()
-		if err == iterator.Done {
-			break
+	var out map[int64]float64
+	err := m.retryCall(ctx, func(ctx context.Context) error {
+		filter := fmt.Sprintf(`metric.type = %q AND metric.labels.device_name = %q`, metricType, diskName)
+		req := &monitoringpb.ListTimeSeriesRequest{
+			Name:   "projects/" + m.project,
+			Filter: filter,
+			Interval: &monitoringpb.TimeInterval{
+				StartTime: timestamppb.New(start),
+				EndTime:   timestamppb.New(end),
+			},
+			Aggregation: &monitoringpb.Aggregation{
+				AlignmentPeriod:    alignment60s,
+				PerSeriesAligner:   monitoringpb.Aggregation_ALIGN_RATE,
+				CrossSeriesReducer: monitoringpb.Aggregation_REDUCE_SUM,
+			},
+			View: monitoringpb.ListTimeSeriesRequest_FULL,
 		}
-		if err != nil {
-			return nil, fmt.Errorf("list time series %s: %w", metricType, err)
+		out = map[int64]float64{}
+		it := m.client.ListTimeSeries(ctx, req)
+		for {
+			ts, err := it.Next()
+			if err == iterator.Done {
+				break
+			}
+			if err != nil {
+				return fmt.Errorf("list time series %s: %w", metricType, err)
+			}
+			for _, pt := range ts.GetPoints() {
+				t := pt.GetInterval().GetEndTime().GetSeconds()
+				out[t] += pt.GetValue().GetDoubleValue()
+			}
 		}
-		for _, pt := range ts.GetPoints() {
-			t := pt.GetInterval().GetEndTime().GetSeconds()
-			out[t] += pt.GetValue().GetDoubleValue()
-		}
-	}
-	return out, nil
+		return nil
+	})
+	return out, err
 }
 
 func sumSeries(a, b map[int64]float64) []float64 {

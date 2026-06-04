@@ -3,6 +3,8 @@ package cli
 import (
 	"fmt"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -14,6 +16,7 @@ import (
 var planFlags struct {
 	inventoryPath string
 	outputPath    string
+	reportPath    string
 	targetPool    string
 	preferConvert bool
 	tiers         []string
@@ -72,6 +75,14 @@ versioned in Git, and approved via PR before any execution.`,
 			return fmt.Errorf("save plan: %w", err)
 		}
 
+		// Write optional human-readable report.
+		if planFlags.reportPath != "" {
+			report := buildPlanReport(p)
+			if err := os.WriteFile(planFlags.reportPath, []byte(report), 0o644); err != nil {
+				return fmt.Errorf("write report %s: %w", planFlags.reportPath, err)
+			}
+		}
+
 		// Quick summary.
 		planned, manual, migrated := 0, 0, 0
 		for _, it := range p.Items {
@@ -104,4 +115,53 @@ func init() {
 	planCmd.Flags().StringSliceVar(&planFlags.drainPools, "drain-pool", nil, "Node pools to drain after migration (endgame)")
 	planCmd.Flags().StringSliceVar(&planFlags.waves, "wave", []string{"staging", "prod-noncritical", "prod-critical"}, "Risk waves in order")
 	planCmd.Flags().IntVar(&planFlags.headroomPct, "headroom", 30, "Headroom percentage for performance sizing")
+	planCmd.Flags().StringVar(&planFlags.reportPath, "report", "", "Optional human-readable report output path")
+}
+
+// buildPlanReport generates a human-readable summary from the plan.
+func buildPlanReport(p plan.Plan) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Cluster:   %s\n", p.Cluster)
+	fmt.Fprintf(&b, "Project:   %s\n", p.Project)
+	fmt.Fprintf(&b, "Location:  %s\n", p.Location)
+	fmt.Fprintf(&b, "Generated: %s\n", p.GeneratedAt.Format(time.RFC3339))
+	fmt.Fprintf(&b, "Strategy:  %s\n\n", p.Defaults.Strategy)
+
+	planned, manual, migrated, inprog, rolled := 0, 0, 0, 0, 0
+	for _, it := range p.Items {
+		switch it.Status {
+		case plan.StatusManualReview:
+			manual++
+		case plan.StatusVerified:
+			migrated++
+		case plan.StatusInProgress:
+			inprog++
+		case plan.StatusRolledBack:
+			rolled++
+		default:
+			planned++
+		}
+	}
+	fmt.Fprintf(&b, "Items: %d total\n", len(p.Items))
+	fmt.Fprintf(&b, "  %d planned\n", planned)
+	fmt.Fprintf(&b, "  %d already migrated (no-op)\n", migrated)
+	fmt.Fprintf(&b, "  %d manual-review\n", manual)
+	fmt.Fprintf(&b, "  %d in-progress\n", inprog)
+	fmt.Fprintf(&b, "  %d rolled back\n\n", rolled)
+
+	fmt.Fprintf(&b, "Rollout scope=%s selector=%q waves=%v max-concurrent=%d sequencing=%s\n",
+		p.Rollout.Scope.Type, p.Rollout.Scope.Selector, p.Rollout.Waves, p.Rollout.MaxConcurrent, p.Rollout.Sequencing)
+
+	fmt.Fprintf(&b, "\n%-40s %-10s %-8s %-10s %s\n", "PVC", "Strategy", "Tier", "Confidence", "Status")
+	fmt.Fprintf(&b, "%-40s %-10s %-8s %-10s %s\n", "---", "--------", "----", "----------", "------")
+	for _, it := range p.Items {
+		fmt.Fprintf(&b, "%-40s %-10s %-8s %-10s %s\n",
+			it.Namespace+"/"+it.PVC, it.Strategy, it.Target.Tier, it.Sizing.Confidence, it.Status)
+	}
+
+	fmt.Fprintf(&b, "\nPerformance tiers:\n")
+	for _, t := range p.PerformanceTiers {
+		fmt.Fprintf(&b, "  %s: %d IOPS / %d MiB/s\n", t.Name, t.IOPS, t.ThroughputMiBps)
+	}
+	return b.String()
 }

@@ -87,6 +87,22 @@ func (c *Client) ListPodsForPVC(ctx context.Context, namespace, pvc string) ([]c
 	return out, nil
 }
 
+// ListNodeNamesByPool returns the names of all nodes belonging to a GKE node
+// pool, used by the nodepool-drain rollout endgame.
+func (c *Client) ListNodeNamesByPool(ctx context.Context, pool string) ([]string, error) {
+	nodes, err := c.Typed.CoreV1().Nodes().List(ctx, metav1.ListOptions{
+		LabelSelector: "cloud.google.com/gke-nodepool=" + pool,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list nodes for pool %s: %w", pool, err)
+	}
+	out := make([]string, 0, len(nodes.Items))
+	for _, n := range nodes.Items {
+		out = append(out, n.Name)
+	}
+	return out, nil
+}
+
 // GetNodePool returns the GKE node pool label of a node.
 func (c *Client) GetNodePool(ctx context.Context, nodeName string) (string, string, error) {
 	n, err := c.Typed.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
