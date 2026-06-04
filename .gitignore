@@ -1,0 +1,13 @@
+# Build artifacts
+/bin/
+/dist/
+migrator
+*.test
+
+# Local
+.env
+.DS_Store
+
+# e2e scratch
+/test/e2e/.scratch/
+*.out
