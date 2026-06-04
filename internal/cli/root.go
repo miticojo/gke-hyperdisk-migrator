@@ -62,7 +62,7 @@ Writing commands (execute, tune, rollback, cleanup) require --apply and are gate
 		// them — cobra's MarkFlagRequired would fire before this resolution and
 		// reject env-only invocations, so we enforce it manually here.
 		// Skip the check for help/completion subcommands.
-		if cmd.Name() == "help" || cmd.Name() == "completion" {
+		if cmd.Name() == "help" || cmd.Name() == "completion" || cmd.Name() == "version" {
 			return nil
 		}
 		var missing []string

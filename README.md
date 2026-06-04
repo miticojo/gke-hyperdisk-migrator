@@ -20,13 +20,29 @@ I nodi N4/N4D/N4A non supportano Persistent Disk: parlano solo Hyperdisk. Sposta
 
 ## Installazione
 
+**Binario pre-compilato (consigliato)** — scarica dall'ultima [release](https://github.com/giorgioc/gke-hyperdisk-migrator/releases) l'archivio per la tua piattaforma (macOS arm64/x64, Linux arm64/x64), verifica il checksum e mettilo nel PATH:
+
 ```bash
-go install github.com/giorgioc/gke-hyperdisk-migrator/cmd/migrator@latest
-# oppure da sorgente:
-make build   # → ./bin/migrator
+tar xzf migrator_v0.1.0_darwin_arm64.tar.gz
+sudo mv migrator_v0.1.0_darwin_arm64/migrator /usr/local/bin/migrator
+migrator version
 ```
 
-**Prerequisiti:** Go 1.26+, `gcloud` autenticato, `kubectl` configurato sul cluster target.
+**Da sorgente:**
+
+```bash
+go install github.com/giorgioc/gke-hyperdisk-migrator/cmd/migrator@latest
+# oppure:
+make build              # → ./bin/migrator
+make release VERSION=v0.1.0   # → ./dist/*.tar.gz + checksums.txt (tutte le piattaforme)
+```
+
+**Prerequisiti runtime:** `gcloud` autenticato, `kubectl` configurato sul cluster target. (`gcloud` serve anche per la strategia `convert` in-place.) Build: Go 1.26+.
+
+## Documentazione & uso con agenti AI
+
+- **[docs/cli-guide.md](docs/cli-guide.md)** — guida CLI completa: ogni sottocomando, flag, esempi, workflow.
+- **AI skill** ([skills/gke-hyperdisk-migrator/](skills/gke-hyperdisk-migrator/)) — skill installabile per usare il tool con Claude Code o altri agenti: l'agente impara assess→plan→execute→verify→cleanup e le garanzie di sicurezza. Pacchetto: `skills/gke-hyperdisk-migrator.skill`.
 
 ## Workflow rapido
 
@@ -91,10 +107,12 @@ La detection CRD via `ownerReferences` e il registry degli operatori noti (Cloud
 
 | File | Contenuto |
 |---|---|
+| [docs/cli-guide.md](docs/cli-guide.md) | Guida CLI completa: sottocomandi, flag, esempi |
 | [docs/design.md](docs/design.md) | Design completo: fasi, strategie, sizing, GitOps, e2e |
 | [docs/architecture-diagrams.md](docs/architecture-diagrams.md) | Diagrammi Mermaid: pipeline, state machine, strategie |
 | [docs/validation-report.md](docs/validation-report.md) | Field test N2→N4: percorsi zonale e regionale validati |
 | [docs/e2e.md](docs/e2e.md) | Come eseguire la suite e2e |
+| [docs/gitops-e2e.md](docs/gitops-e2e.md) | GitOps Config Sync suspend: setup + procedura validata |
 
 ## Test
 

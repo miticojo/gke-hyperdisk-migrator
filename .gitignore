@@ -11,3 +11,6 @@ migrator
 # e2e scratch
 /test/e2e/.scratch/
 *.out
+
+# Skill eval scratch
+/skills/*-workspace/
