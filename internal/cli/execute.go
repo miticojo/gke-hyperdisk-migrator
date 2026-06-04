@@ -15,6 +15,7 @@ import (
 var executeFlags struct {
 	planPath string
 	dryRun   bool
+	apply    bool
 }
 
 var executeCmd = &cobra.Command{
@@ -30,6 +31,10 @@ Always runs as --dry-run by default. Pass --apply to perform real mutations.
 The source disk remains intact until cleanup.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
+		// --apply is a user-friendly alias for --dry-run=false.
+		if executeFlags.apply {
+			executeFlags.dryRun = false
+		}
 
 		p, err := plan.Load(executeFlags.planPath)
 		if err != nil {
@@ -95,5 +100,7 @@ func init() {
 	rootCmd.AddCommand(executeCmd)
 
 	executeCmd.Flags().StringVarP(&executeFlags.planPath, "plan", "p", "plan.yaml", "Migration plan file")
-	executeCmd.Flags().BoolVar(&executeFlags.dryRun, "dry-run", true, "Validate without applying changes")
+	executeCmd.Flags().BoolVar(&executeFlags.dryRun, "dry-run", true, "Validate without applying changes (set to false or use --apply to run for real)")
+	// --apply is the user-visible alias: "migrator execute --apply" reads naturally.
+	executeCmd.Flags().BoolVarP(&executeFlags.apply, "apply", "", false, "Apply changes for real (alias for --dry-run=false)")
 }
