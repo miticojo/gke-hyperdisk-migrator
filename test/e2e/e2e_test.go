@@ -207,10 +207,15 @@ func TestFullMigration(t *testing.T) {
 	}
 	t.Logf("✓ cleanup: source removed, migrated disk %s preserved", newDisk)
 
-	// Final teardown of migrated resources.
+	// Final teardown of migrated resources. Delete the workload first and wait
+	// for the volume to detach before deleting the disk, otherwise the disk
+	// delete races the still-attached pod.
+	_ = kc.Typed.AppsV1().Deployments(cfg.Namespace).Delete(ctx, deployName, metav1.DeleteOptions{})
+	_ = kc.WaitNoPodsForPVC(ctx, cfg.Namespace, newClaim, 3*time.Minute)
 	_ = kc.Typed.CoreV1().PersistentVolumeClaims(cfg.Namespace).Delete(ctx, newClaim, metav1.DeleteOptions{})
 	_ = kc.DeletePV(ctx, newDisk+"-pv")
 	_ = compute.DeleteZonalDisk(ctx, parseZone(cfg.Location), newDisk)
+	_ = kc.Typed.StorageV1().VolumeAttributesClasses().Delete(ctx, "vac-"+migItem.Target.Tier, metav1.DeleteOptions{})
 	t.Log("E2E PASSED: zonal Copy-Migrate validated against real GKE")
 }
 
