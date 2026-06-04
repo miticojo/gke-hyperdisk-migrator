@@ -1,0 +1,20 @@
+{
+  "skill_name": "gke-hyperdisk-migrator",
+  "evals": [
+    {
+      "id": 0,
+      "prompt": "We're migrating our production GKE cluster from N2 to N4. I need to move all PVCs in the 'default' namespace from Persistent Disk to Hyperdisk. The cluster is 'web-prod' in us-central1, GCP project is 'acme-corp-prod'. The target node pool is 'n4-pool' which already exists. We have standard stateless Deployments plus one StatefulSet running MySQL (not operator-managed, just a regular StatefulSet). I want the safest approach possible — no data loss risk at all. Can you help me plan and execute this migration?",
+      "files": []
+    },
+    {
+      "id": 1,
+      "prompt": "Hey, I have a regional Persistent Disk (pd-balanced, 500GB) backing a PostgreSQL database that's managed by CloudNativePG operator on my GKE cluster. The cluster is 'db-cluster' in europe-west1, project 'myco-db-prod'. We're moving from N2 to N4D. I know the operator handles PVC management so I'm worried about just swapping disks. What's the right strategy here? Can we avoid any downtime?",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "I ran `migrator execute --plan plan.yaml --apply` but it failed with 'Failed to attach Hyperdisk'. My cluster is 'staging-cluster' in us-east1, project 'myco-staging'. The plan says the source disk is pvc-xyz-123 in us-east1-b with target iops 10000. The node pool is 'n4-pool'. What went wrong and how do I fix it?",
+      "files": []
+    }
+  ]
+}
