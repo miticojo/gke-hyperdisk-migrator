@@ -8,9 +8,9 @@ The GKE Hyperdisk Migrator automates the migration of Kubernetes PVCs from Persi
 
 ### Core Principles
 
-**Non-destructive by design.** The source Persistent Disk remains intact and re-attachable through every step. The tool never deletes a source disk until you run the explicit `cleanup` command with `--force`. This means you can always roll back and verify before committing.
+**Non-destructive by default (Copy-Migrate).** With the default Copy-Migrate strategy, the source Persistent Disk remains intact and re-attachable through every step. The tool never deletes a source disk until you run the explicit `cleanup` command with `--force`. The Convert strategy is destructive (in-place conversion), but still supports rollback via pre-conversion snapshot.
 
-**Safety-first execution.** The two read-only commands (`assess`, `plan`) can run in production with zero risk. The write commands (`execute`, `cleanup`, `rollback`) default to `--dry-run` — you must explicitly pass `--apply` or `--force` to make real changes.
+**Safety-first execution.** The two read-only commands (`assess`, `plan`) can run in production with zero risk. The write commands default to `--dry-run` — you must explicitly opt in to real changes (`execute --apply`, `rollback --dry-run=false`, `cleanup --force`).
 
 **Idempotent.** All stateful operations are safe to re-run after partial failures. The executor tracks item status and picks up where it left off.
 
@@ -62,11 +62,11 @@ make build    # produces ./bin/migrator
 
 | Requirement | Details |
 |---|---|
-| **Go 1.26+** | Required for `go install` (or use the prebuilt binary from releases) |
-| **gcloud CLI** | Authenticated and configured with access to the target GCP project |
+| **Go 1.26+** | Required for `go install` |
+| **gcloud CLI** | Authenticated and configured with access to the target GCP project ([install guide](https://cloud.google.com/sdk/docs/install)) |
 | **kubectl** | Configured with access to the target GKE cluster |
-| **GCP IAM roles** | `compute.admin`, `container.admin`, `monitoring.viewer` on the project |
-| **GKE cluster** | Any modern GKE version. VolumeAttributesClass support required for performance tiering (GKE 1.28+) |
+| **GCP IAM roles** | `compute.admin`, `container.admin`, `monitoring.viewer` on the project ([IAM guide](https://cloud.google.com/iam/docs/granting-changing-revoking-access)) |
+| **GKE cluster 1.28+** | Required — VolumeAttributesClass support for performance tiering is only available on GKE 1.28 and later |
 
 ### Authentication
 
@@ -93,6 +93,18 @@ Flags, environment variables, and config files are resolved in this order (later
 3. **CLI flags** — Highest priority
 
 This allows you to set defaults in a config file, override per-session via env vars, and pin specific values with flags.
+
+**Example `migrator.yaml`:**
+
+```yaml
+project: my-project
+cluster: my-cluster
+location: us-central1
+namespace: default
+verbose: false
+```
+
+`rollback`, `cleanup`, and `tune` commands also inherit global flags from the config file.
 
 ## 3. Quick Start (End-to-End)
 
@@ -159,15 +171,19 @@ migrator execute \
   --apply
 ```
 
+> **Warning:** Migration involves downtime. The workload is scaled to 0 during cutover and restarted once the new Hyperdisk is attached. Plan maintenance windows accordingly.
+
+> **Warning:** Migration involves downtime. The workload is scaled to 0 during cutover and restarted once the new Hyperdisk is attached. Plan maintenance windows accordingly.
+
 Runs the real migration. For each PVC:
 
 1. Pre-check: source disk exists, target PVC does not
-2. App-consistency gate: scales workload to 0, waits for detach
+2. App-consistency gate: records original replica count, scales workload to 0, waits for detach
 3. Creates a snapshot of the source disk
 4. Creates a Hyperdisk from the snapshot (with IOPS/throughput from the plan)
 5. Creates a static PV + PVC pointing to the new Hyperdisk
 6. Cutover: repoints the workload to the new PVC and node pool
-7. Starts the workload, waits for `Running` + `SuccessfulAttachVolume`
+7. Restores original replica count, waits for `Running` + `SuccessfulAttachVolume`
 8. Verify gate: runs health hook (if configured); rollback on failure
 
 The source PD remains intact throughout.
@@ -188,8 +204,8 @@ Confirms each workload is running on the target node pool with the correct Hyper
 ### Step 6: Cleanup — Remove Source Disks (Optional)
 
 ```bash
-migrator cleanup --plan plan.yaml --dry-run   # validate what would be deleted
-migrator cleanup --plan plan.yaml --force      # delete source disks
+migrator cleanup --plan plan.yaml               # validate what would be deleted (dry-run)
+migrator cleanup --plan plan.yaml --dry-run=false --force  # delete source disks
 ```
 
 Only deletes source resources for items in `StatusVerified`. Requires `--force` to confirm. The source PD and pre-migration snapshot are removed. You can skip this if you want to keep the source disk as a backup.
@@ -314,7 +330,7 @@ Runs the Copy-Migrate state machine (pre-check → snapshot → new disk → new
 |---|---|---|---|
 | `-p, --plan` | string | `plan.yaml` | Migration plan file |
 | `--dry-run` | bool | `true` | Validate without applying changes (default) |
-| `--apply` | bool | `false` | Alias for `--dry-run=false` — makes real changes |
+| `--apply` | bool | `false` | Alias for `--dry-run=false` — makes real changes. If both `--apply` and `--dry-run` are passed, the later flag wins |
 | `--gitops` | string | `""` | GitOps coordination mode: `suspend` or `pr` (experimental) |
 
 **Example:**
@@ -420,18 +436,21 @@ migrator rollback [flags]
 | Strategy | Rollback mechanism |
 |---|---|
 | **Copy-Migrate** | Repoints the workload to the original PVC (still alive — source PD was never deleted) |
-| **Convert** | Restores the original disk from the mandatory pre-conversion snapshot |
+| **Convert** | Creates a new PD from the mandatory pre-conversion snapshot and attaches it, detaching the converted Hyperdisk |
 
 **Example:**
 
 ```bash
-migrator rollback --plan plan.yaml --dry-run   # see what would happen
-migrator rollback --plan plan.yaml             # execute rollback
+# See what would happen (dry-run is the default)
+migrator rollback --plan plan.yaml
+
+# Execute rollback
+migrator rollback --plan plan.yaml --dry-run=false
 ```
 
 ### 4.8 `migrator cleanup`
 
-Deletes source Persistent Disks and pre-migration snapshots for migrated workloads.
+Deletes source Persistent Disks and their pre-migration snapshots for migrated workloads.
 
 ```
 migrator cleanup [flags]
@@ -448,29 +467,484 @@ migrator cleanup [flags]
 **Example:**
 
 ```bash
-# See what would be deleted
-migrator cleanup --plan plan.yaml --dry-run
+# See what would be deleted (dry-run is the default)
+migrator cleanup --plan plan.yaml
 
-# Actually delete source disks
-migrator cleanup --plan plan.yaml --force
+# Actually delete source disks (--force skips the safety confirmation)
+migrator cleanup --plan plan.yaml --dry-run=false --force
 ```
 
 ## 5. Migration Strategies
 
-[To be written]
+### Copy-Migrate (Default)
+
+**When to use:** All scenarios. Zonal disks, regional disks, any workload type.
+
+**How it works:** Creates a snapshot of the source PD, provisions a new Hyperdisk from the snapshot, creates new PV/PVC objects pointing to the Hyperdisk, and cuts over the workload. The source disk is never modified.
+
+**Safety:** Source PD remains intact and re-attachable at every step. Rollback repoints to the original PVC.
+
+**State machine (8 steps):**
+
+```
+Pre-check → Gate-and-detach → Snapshot → New disk → New PV/PVC → Cutover → Start & wait → Verify gate
+```
+
+If verification fails at the final gate, the executor automatically rolls back (repoints to the source PVC).
+
+### Convert (In-Place)
+
+**When to use:** Zonal disks only. Opt-in via `--strategy-convert` on `migrator plan`.
+
+**How it works:** Creates a pre-conversion snapshot, then converts the existing PD in-place to Hyperdisk. The same PV/PVC objects remain — only the backing disk type changes.
+
+**Safety:** Destructive. The conversion is permanent. However, the pre-conversion snapshot enables rollback via `migrator rollback`.
+
+**Trade-off:** Faster than Copy-Migrate (no new PV/PVC creation, no cutover). But if something goes wrong during conversion, you must restore from snapshot.
+
+### Operator-Managed (Experimental)
+
+**When to use:** Stateful workloads managed by Kubernetes operators (databases, message queues) where a naive PVC swap would break the operator's reconciliation loop.
+
+**How it works:** Instead of directly swapping PVC references, the migrator patches the custom resource (CR) to instruct the operator to perform a storage migration using its native mechanism.
+
+**Supported operators:**
+
+- CloudNativePG (PostgreSQL)
+- Percona XtraDB (MySQL)
+- Strimzi (Kafka)
+- Elastic Cloud on Kubernetes (ECK)
+
+**Safety:** Experimental. Test thoroughly in a non-production environment first.
+
+### No-Op / Stop (Classification Outputs)
+
+The `plan` command may classify certain volumes as:
+
+| Classification | Meaning |
+|---|---|
+| **No-Op** | Volume is already Hyperdisk — no action needed |
+| **Stop** | Volume requires manual review before proceeding (e.g., unsupported topology, unmanaged PVC pattern) |
+
+### Choosing a Strategy
+
+| Condition | Recommended Strategy |
+|---|---|
+| Zonal disk, want maximum safety | **Copy-Migrate** |
+| Zonal disk, want fastest path | **Convert** |
+| Regional disk | **Copy-Migrate** (HDBHA) |
+| CRD-managed database | **Operator-managed** (experimental) |
+| Disk is already Hyperdisk | **No-Op** (nothing to do) |
+| Complex or unknown topology | **Stop** (manual review) |
 
 ## 6. Workflow Phases
 
-[To be written]
+### Phase 1: Assess — Discovery & Sizing
+
+**Command:** `migrator assess`
+
+Read-only. Enumerates all PVCs in the cluster, correlates each with its Compute Engine disk, collects 14 days of Cloud Monitoring metrics, and sizes IOPS/throughput recommendations.
+
+**What happens:**
+
+1. Discovers all PVCs (optionally filtered by namespace)
+2. Resolves each PVC's backing Compute Engine disk (zonal or regional)
+3. Queries Cloud Monitoring for read/write IOPS and throughput metrics (14-day lookback)
+4. Adds headroom (configurable, default 30%) to peak observed values
+5. Applies per-VM caps if specified
+6. Classifies each volume into a migration strategy
+7. Writes a YAML inventory file
+
+**Key safety:** Zero mutations. Can run in production at any time.
+
+### Phase 2: Plan — Generate the Migration Plan
+
+**Command:** `migrator plan`
+
+Read-only. Converts the inventory into a versionable, reviewable plan. This is the artifact you commit to version control, review in a PR, and pass to subsequent commands.
+
+**What happens:**
+
+1. Reads the inventory file
+2. Applies strategy overrides (e.g., `--strategy-convert`)
+3. Quantizes performance recommendations into the nearest VAC tier
+4. Assigns rollout sequencing (canary, risk-waves, or nodepool-drain)
+5. Applies scope filters (single PVC, namespace, label, etc.)
+6. Writes a YAML plan file
+
+**Plan statuses** (tracked per item):
+
+| Status | Description |
+|---|---|
+| `Planned` | Initial state — ready for execution |
+| `InProgress` | Migration in progress |
+| `Migrated` | Migration completed successfully |
+| `Verified` | Post-migration verification passed |
+| `RolledBack` | Rolled back to source PD |
+| `Cleaned` | Source disk and snapshot deleted |
+| `ManualReview` | Requires human inspection |
+
+### Phase 3: Execute — Run the Migration
+
+**Command:** `migrator execute`
+
+Write phase, gated by `--dry-run` (default) or `--apply`.
+
+> **Warning:** Migration involves downtime. The workload is scaled to 0 during the gate-and-detach step and restarted once the new Hyperdisk is attached. Plan maintenance windows accordingly.
+
+**The Copy-Migrate state machine (per item):**
+
+```
+┌─────────────┐
+│  Pre-check   │  Verify source disk exists, target PVC absent, etc.
+└──────┬──────┘
+       ↓
+┌──────────────────────┐
+│  Gate-and-detach      │  Record replica count → scale to 0 → wait for detach
+└──────┬──────┘
+       ↓
+┌─────────────┐
+│  Snapshot   │  Create PD snapshot (idempotent, skips if exists)
+└──────┬──────┘
+       ↓
+┌──────────────┐
+│  New disk     │  Create Hyperdisk from snapshot with target IOPS/throughput
+└──────┬──────┘
+       ↓
+┌───────────────┐
+│  New PV/PVC   │  Create static PV + PVC pointing to the new Hyperdisk
+└──────┬──────┘
+       ↓
+┌──────────┐
+│  Cutover │  Repoint workload to new PVC, apply node selector for target pool
+└──────┬──┘
+       ↓
+┌──────────────┐
+│  Start & wait │  Restore original replica count, wait for Running + SuccessfulAttachVolume
+└──────┬──────┘
+       ↓
+┌──────────────┐
+│  Verify gate  │  Run health hook → mark Migrated or rollback
+└──────────────┘
+```
+
+The original replica count is recorded during the gate-and-detach step and restored during start-and-wait. A Deployment with 5 replicas will have 5 replicas after migration. Each step checks preconditions before acting. If the tool is interrupted, re-running the same command picks up from where it left off. Steps that already completed (e.g., snapshot already exists) are skipped.
+
+**If verification fails at the final gate (auto-rollback):** The executor automatically rolls back by repointing the workload to the original PVC (reversing the cutover step). The Hyperdisk and its PV/PVC are left in place for inspection. The item status is set to `RolledBack`. This auto-rollback is part of the `execute` command — you do not need to run `migrator rollback` separately.
+
+**When to use the separate `migrator rollback` command:** Use `migrator rollback` when migration completed (status `Migrated` or `Verified`) but you later discover issues — e.g., performance is below expectations, or monitoring alerts trigger after the workload has been running on Hyperdisk for some time. The auto-rollback during `execute` only fires on immediate verify gate failure.
+
+**Plan YAML example:**
+
+```yaml
+apiVersion: migrator.gke.io/v1alpha1
+kind: MigrationPlan
+metadata:
+  generated: "2026-06-04T12:00:00Z"
+  scope:
+    type: namespace
+    selector: default
+defaults:
+  targetPool: n4-pool
+  strategy: copy-migrate
+  sequencing: canary
+  maxConcurrent: 1
+items:
+  - namespace: default
+    name: data-volume
+    status: Planned
+    sourceDisk:
+      name: pvc-abc123
+      type: pd-balanced
+      sizeGb: 100
+      zone: us-central1-a
+    target:
+      diskName: hd-pvc-abc123
+      diskType: hyperdisk-balanced
+      iops: 3000
+      throughput: 188
+      vac: silver
+    strategy: copy-migrate
+    rollout:
+      wave: staging
+```
+
+**The Convert state machine (per item):**
+
+```
+┌──────────────┐
+│  Pre-check    │  Verify disk is zonal, snapshot doesn't exist
+└──────┬───────┘
+       ↓
+┌──────────────────────┐
+│  Gate-and-detach      │  Scale to 0, wait for detach
+└──────┬──────┘
+       ↓
+┌──────────────────┐
+│  Pre-conversion   │  Create mandatory snapshot (for rollback)
+│  snapshot         │
+└──────┬───────────┘
+       ↓
+┌──────────────┐
+│  Convert disk │  gcloud compute disks update --type=hyperdisk-balanced
+└──────┬───────┘
+       ↓
+┌──────────────┐
+│  Start & wait │  Scale to 1, wait for Running + SuccessfulAttachVolume
+└──────┬──────┘
+       ↓
+┌──────────────┐
+│  Verify gate  │  Run health hook → mark Migrated or rollback (from snapshot)
+└──────────────┘
+```
+
+Convert is faster but destructive — rollback requires recreating the disk from the pre-conversion snapshot.
+
+### Phase 4: Verify — Post-Migration Checks
+
+**Command:** `migrator verify`
+
+Read-only. Confirms workloads are healthy on Hyperdisk.
+
+**Checks performed:**
+
+1. Pod is `Running` on the target node pool
+2. `SuccessfulAttachVolume` event exists
+3. Backing Compute Engine disk is Hyperdisk type
+4. Optional: executes a user-supplied health hook command
+
+Items that pass all checks are marked `Verified`, which is the prerequisite for `cleanup`.
+
+### Phase 5: Rollback (If Needed)
+
+**Command:** `migrator rollback`
+
+Write phase, gated by `--dry-run`. Reverts migrated workloads to the original Persistent Disk.
+
+**Copy-Migrate rollback:** Repoints the workload back to the original PVC (which was never deleted — the source PD was left intact). The new Hyperdisk PV/PVC are cleaned up.
+
+**Convert rollback:** Creates a new disk from the pre-conversion snapshot and attaches it. The original disk (now Hyperdisk) is detached.
+
+### Phase 6: Cleanup — Remove Source Resources
+
+**Command:** `migrator cleanup`
+
+Write phase, gated by `--force`. Only operates on items in `StatusVerified`.
+
+Deletes:
+- Source Persistent Disk (unattached, still contains original data)
+- Pre-migration snapshot
+
+After cleanup, rollback is no longer possible via the tool. Ensure verification is thorough before running this step.
 
 ## 7. Advanced Usage
 
-[To be written]
+### GitOps Coordination (Experimental)
+
+For teams using GitOps workflows (Config Sync, Flux, ArgoCD), the migrator can coordinate with your cluster's reconciler to avoid conflicts.
+
+```
+migrator execute --plan plan.yaml --apply --gitops <mode>
+```
+
+| Mode | Behavior |
+|---|---|
+| `suspend` | Suspends the GitOps reconciler before execution, commits the plan changes, and resumes after migration completes |
+| `pr` | Creates pull requests for the scale-down and cutover steps instead of applying them directly |
+
+**Limitations:** Experimental. Test in a non-production environment first.
+
+### Canary Sequencing
+
+The default sequencing strategy migrates one PVC at a time, waiting for verification to pass before proceeding:
+
+```bash
+migrator plan -i inventory.yaml \
+  --sequencing canary \
+  --max-concurrent 1 \
+  -o plan.yaml
+```
+
+For higher throughput, increase `--max-concurrent`:
+
+```bash
+migrator plan -i inventory.yaml \
+  --sequencing canary \
+  --max-concurrent 3 \
+  -o plan.yaml
+```
+
+### Risk-Wave Sequencing
+
+Group volumes by risk profile and migrate each wave to completion before advancing:
+
+```bash
+migrator plan -i inventory.yaml \
+  --sequencing risk-waves \
+  --wave staging,prod-noncritical,prod-critical \
+  -o plan.yaml
+```
+
+### Custom VAC Performance Tiers
+
+The default tiers (silver/gold/platinum) may not fit your workloads. Create a custom VolumeAttributesClass and reference it directly:
+
+```bash
+migrator tune --pvc data-volume \
+  --vac my-custom-tier \
+  --iops 10000 \
+  --throughput 700 \
+  --create-vac
+```
+
+### Health Hooks
+
+Supply a custom health check script during verification:
+
+```bash
+migrator verify --plan plan.yaml --health-hook "./check-app.sh"
+```
+
+The hook receives the namespace and PVC name as environment variables (`NAMESPACE`, `PVC_NAME`). Exit code 0 = healthy, non-zero = failed.
+
+### Human-Readable Reports
+
+Both `assess` and `plan` support a `--report` flag for a plain-text summary alongside the YAML output:
+
+```bash
+migrator assess ... --report assess-summary.txt
+migrator plan ... --report plan-summary.txt
+```
+
+This is useful for sharing with stakeholders who don't need the full YAML detail.
 
 ## 8. Rollback & Cleanup
 
-[To be written]
+### When to Rollback
+
+Rollback is appropriate when:
+- Post-migration verification (`verify`) reports failures
+- Application health checks (manual or automated) show degraded behavior on Hyperdisk
+- Performance is below expectations and tuning doesn't resolve it
+
+### Rollback by Strategy
+
+**Copy-Migrate rollback** — The source PD was never touched. Rollback repoints the workload to its original PVC. The Hyperdisk PV/PVC are removed.
+
+```bash
+# Preview (dry-run is the default)
+migrator rollback --plan plan.yaml
+
+# Execute
+migrator rollback --plan plan.yaml --dry-run=false
+```
+
+**Convert rollback** — Because the original disk was converted in-place, rollback creates a new PD from the pre-conversion snapshot, attaches it to the workload, and detaches the Hyperdisk. The Hyperdisk is left in place (not deleted) so you can inspect it or re-attach manually if needed.
+
+### When to Cleanup
+
+Only run cleanup after thorough verification. Consider:
+- Has the application been running on Hyperdisk for at least 24h without issues?
+- Have you validated performance meets expectations?
+- Is there a backup of the original data elsewhere?
+
+```bash
+# Preview deletions (dry-run is the default)
+migrator cleanup --plan plan.yaml
+
+# Delete source resources
+migrator cleanup --plan plan.yaml --dry-run=false --force
+```
+
+**After cleanup:** Rollback is no longer possible via the tool. If you need the source data later, restore from your own backups.
+
+### Rollback After Cleanup (Manual)
+
+If you already ran `cleanup` and need to go back, the pre-migration snapshot may still exist if it wasn't deleted yet (e.g., if you skipped `cleanup` for individual items, or the snapshot was created but not cleaned up). Check Compute Engine for snapshots matching `<disk-name>-presnapshot-*`.
+
+If the snapshot has also been deleted, restore from your own backups instead.
+
+Manual restoration steps:
+1. Create a new PD from the snapshot
+2. Manually create PV/PVC objects pointing to the restored PD
+3. Repoint the workload
 
 ## 9. Troubleshooting
 
-[To be written]
+### Common Issues
+
+#### "Source disk not found"
+
+The tool can't find the Compute Engine disk backing the PVC.
+
+**Check:**
+- The PVC's `volumeName` references a PV that exists
+- The PV's `gcePersistentDisk` spec has the correct disk name
+- The disk exists in the expected project and zone
+
+#### "Target PVC already exists"
+
+A previous execution created the target PVC but didn't complete. The executor should handle this via idempotency — re-run the same command.
+
+**If the PVC is stuck:** Delete the target PVC manually and re-run.
+
+#### "Failed to attach Hyperdisk"
+
+The new disk was created but the GKE node can't attach it.
+
+**Check:**
+- The node pool is in the same zone as the Hyperdisk
+- The Hyperdisk IOPS/throughput don't exceed the per-VM cap for N4
+- The Compute Engine API quota isn't exhausted
+
+#### "Dry run fails with validation errors"
+
+- Run `migrator plan` again — some plan options may conflict with inventory data
+- Check the plan YAML manually for incorrect scope selectors
+- Verify the target node pool exists: `kubectl get nodes -l cloud.google.com/gke-nodepool=n4-pool`
+
+#### "Health hook failed"
+
+The `--health-hook` script exited non-zero during verification.
+
+**Check:**
+- The script path is correct and executable
+- Environment variables (`NAMESPACE`, `PVC_NAME`) are handled in the script
+- The script exits 0 on success
+
+### Plan Items Stuck in `ManualReview`
+
+Some volumes are classified as `Stop` (requires manual review). Common causes:
+
+- The PVC is backed by a regional PD but the plan scope doesn't account for multi-zone topology
+- The PVC is managed by an operator not in the operator registry
+- The volume uses a non-standard access mode or reclaim policy
+
+**Resolution:** Review the plan YAML, understand the volume's configuration, and either exclude it or adjust the plan options.
+
+### Reset an Item's Status
+
+If an item is stuck in `InProgress` or `Migrated` and you want to restart it, edit the plan YAML directly:
+
+```yaml
+items:
+  - namespace: default
+    name: data-volume
+    status: Planned   # Reset from InProgress to Planned
+```
+
+Then re-run `migrator execute --plan plan.yaml --apply`.
+
+### Logging and Debugging
+
+Use `--verbose` (-v) on any command for detailed logging:
+
+```bash
+migrator execute --plan plan.yaml --dry-run -v
+```
+
+For issues related to specific operations, check:
+
+- Kubernetes events: `kubectl describe pvc <name>`
+- GCP audit logs: Cloud Logging with `protoPayload.serviceName="compute.googleapis.com"`
+- Cloud Monitoring: Verify metrics are available for the PVC's namespace
