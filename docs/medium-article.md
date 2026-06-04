@@ -64,7 +64,7 @@ First I added an N4 node pool to the same cluster, with Hyperdisk Balanced as th
 
 ```bash
 gcloud container node-pools create n4-pool \
-  --cluster=gke-pd-to-hyperdisk-test \
+  --cluster=example-cluster \
   --zone=europe-west1-b \
   --machine-type=n4-standard-2 \
   --num-nodes=1 \

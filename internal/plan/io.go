@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 package plan
 
 import (
@@ -13,7 +14,7 @@ func Save(p Plan, path string) error {
 	if err != nil {
 		return fmt.Errorf("marshal plan: %w", err)
 	}
-	if err := os.WriteFile(path, b, 0o644); err != nil {
+	if err := os.WriteFile(path, b, 0o600); err != nil {
 		return fmt.Errorf("write plan %s: %w", path, err)
 	}
 	return nil
@@ -21,7 +22,7 @@ func Save(p Plan, path string) error {
 
 // Load reads a plan from a YAML file.
 func Load(path string) (Plan, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) // #nosec G304 -- path is user-supplied input by design
 	if err != nil {
 		return Plan{}, fmt.Errorf("read plan %s: %w", path, err)
 	}

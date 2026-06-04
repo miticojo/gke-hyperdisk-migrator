@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Package inventory defines the shared domain model produced by `assess` and
 // consumed by `plan`/`execute`. The inventory is the single source of truth
 // that bridges the Compute Engine disk layer and the Kubernetes object layer
@@ -118,7 +119,7 @@ func (inv Inventory) MarshalYAML() ([]byte, error) {
 
 // LoadYAML reads an inventory from a YAML file.
 func LoadYAML(path string) (Inventory, error) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) // #nosec G304 -- path is user-supplied input by design
 	if err != nil {
 		return Inventory{}, fmt.Errorf("read inventory %s: %w", path, err)
 	}

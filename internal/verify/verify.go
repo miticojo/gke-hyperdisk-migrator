@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Package verify implements post-migration verification (docs/design.md §3.4):
 // pod Running on target pool, SuccessfulAttachVolume event, disk type assertion,
 // and pluggable health hook.
@@ -103,7 +104,7 @@ func verifyItem(ctx context.Context, kc *k8s.Client, compute *gcp.Compute, item 
 	// 4. Health hook.
 	r.HealthHookPassed = true
 	if opts.HealthHook != "" {
-		cmd := exec.CommandContext(ctx, opts.HealthHook)
+		cmd := exec.CommandContext(ctx, opts.HealthHook) // #nosec G204 -- fixed tool/user-supplied hook, positional args, no shell
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			r.HealthHookPassed = false

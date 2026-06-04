@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 package gcp
 
 import (
@@ -78,6 +79,6 @@ func backoff(attempt int) time.Duration {
 	if delay > float64(maxDelay) {
 		delay = float64(maxDelay)
 	}
-	jitter := rand.Float64() * float64(baseDelay)
+	jitter := rand.Float64() * float64(baseDelay) // #nosec G404 -- non-cryptographic backoff jitter
 	return time.Duration(delay + jitter)
 }

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Package sizing implements the performance sizing logic described in
 // docs/design.md §4–§5: derive an IOPS/throughput recommendation for a target
 // Hyperdisk from observed usage, clamp it against hard limits, and quantize the

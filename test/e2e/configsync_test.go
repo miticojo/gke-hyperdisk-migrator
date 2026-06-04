@@ -1,5 +1,6 @@
 //go:build e2e
 
+// SPDX-License-Identifier: Apache-2.0
 package e2e
 
 // TestConfigSyncSuspend validates the GitOps suspend flow against a real GKE

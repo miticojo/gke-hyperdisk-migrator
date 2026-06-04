@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 package assess
 
 import (
@@ -12,7 +13,7 @@ func ptrBool(b bool) *bool { return &b }
 
 func TestParseVolumeHandle_Zonal(t *testing.T) {
 	var s inventory.SourceDisk
-	parseVolumeHandle("projects/giorgioc-cloud-apps/zones/europe-west1-b/disks/pvc-abc", &s)
+	parseVolumeHandle("projects/example-project/zones/europe-west1-b/disks/pvc-abc", &s)
 	if s.Scope != inventory.ScopeZonal || s.Zone != "europe-west1-b" || s.Name != "pvc-abc" {
 		t.Fatalf("got %+v", s)
 	}

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Package assess builds a read-only inventory of the cluster's volumes by
 // correlating Kubernetes objects with their backing Compute Engine disks and
 // observed usage (docs/design.md §3.1). It performs no writes.

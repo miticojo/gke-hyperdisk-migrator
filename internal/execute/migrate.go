@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 package execute
 
 import (
@@ -92,7 +93,7 @@ func (e *Executor) preCheck(ctx context.Context, item *plan.Item) error {
 // waits for the PVC to have no attached pods.
 func (e *Executor) gateAndDetach(ctx context.Context, item *plan.Item) error {
 	if item.Gates.AppConsistencyHook != "" {
-		cmd := exec.CommandContext(ctx, item.Gates.AppConsistencyHook)
+		cmd := exec.CommandContext(ctx, item.Gates.AppConsistencyHook) // #nosec G204 -- fixed tool/user-supplied hook, positional args, no shell
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("app-consistency hook %q failed: %w: %s", item.Gates.AppConsistencyHook, err, string(out))
@@ -345,7 +346,7 @@ func (e *Executor) verifyGate(ctx context.Context, item *plan.Item) error {
 	if item.Gates.HealthHook == "" {
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, item.Gates.HealthHook)
+	cmd := exec.CommandContext(ctx, item.Gates.HealthHook) // #nosec G204 -- fixed tool/user-supplied hook, positional args, no shell
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("health hook %q failed: %w: %s", item.Gates.HealthHook, err, string(out))

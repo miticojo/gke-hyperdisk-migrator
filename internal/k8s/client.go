@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Package k8s wraps client-go for the cluster reads `assess` needs and the
 // gated mutations `execute`/`rollback` perform. Kubernetes objects are the
 // GitOps-owned layer; in GitOps mode these mutations are replaced by commits

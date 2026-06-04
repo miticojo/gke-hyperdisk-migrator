@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Package gitops handles GitOps controller detection (§9.3), suspend/resume,
 // and PR-based coordination for ArgoCD, Flux, and ConfigSync.
 package gitops

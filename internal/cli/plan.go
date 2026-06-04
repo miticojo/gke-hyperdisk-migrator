@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 package cli
 
 import (
@@ -89,7 +90,7 @@ versioned in Git, and approved via PR before any execution.`,
 		// Write optional human-readable report.
 		if planFlags.reportPath != "" {
 			report := buildPlanReport(p)
-			if err := os.WriteFile(planFlags.reportPath, []byte(report), 0o644); err != nil {
+			if err := os.WriteFile(planFlags.reportPath, []byte(report), 0o600); err != nil {
 				return fmt.Errorf("write report %s: %w", planFlags.reportPath, err)
 			}
 		}

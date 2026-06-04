@@ -1,5 +1,6 @@
 //go:build e2e
 
+// SPDX-License-Identifier: Apache-2.0
 // Package e2e contains end-to-end tests for the GKE PD → Hyperdisk migrator
 // (docs/design.md §10). These tests require a real GKE cluster and real Compute
 // Engine resources; they are gated by the "e2e" build tag.

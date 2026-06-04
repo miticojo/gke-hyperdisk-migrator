@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Package cli wires the migrator commands via cobra. All seven subcommands from
 // docs/design.md §3 are registered on the root command.
 package cli
@@ -135,7 +136,7 @@ func initConfig() {
 func resolveViperFlags(cmd *cobra.Command) {
 	for _, name := range []string{"project", "cluster", "location", "kube-context", "namespace"} {
 		if f := cmd.PersistentFlags().Lookup(name); f != nil {
-			viper.BindPFlag(name, f)
+			_ = viper.BindPFlag(name, f)
 		}
 	}
 }

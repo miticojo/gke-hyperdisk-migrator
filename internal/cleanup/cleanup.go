@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Package cleanup removes source disks and snapshots after a successful
 // migration (docs/design.md §3.6). It is an explicit, gated step: only items
 // in StatusVerified are eligible, and deletion requires explicit confirmation.

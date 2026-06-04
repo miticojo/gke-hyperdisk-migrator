@@ -1,5 +1,6 @@
 //go:build e2e
 
+// SPDX-License-Identifier: Apache-2.0
 package e2e
 
 // Advanced e2e tests completing docs/design.md §10 coverage:

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 package gitops
 
 import (
@@ -93,10 +94,10 @@ func applyPatch(baseDir string, patch plan.GitOpsPatch) error {
 		fullPath := filepath.Join(baseDir, path)
 		switch v := value.(type) {
 		case string:
-			if err := os.MkdirAll(filepath.Dir(fullPath), 0755); err != nil {
+			if err := os.MkdirAll(filepath.Dir(fullPath), 0o750); err != nil {
 				return fmt.Errorf("mkdir %s: %w", filepath.Dir(fullPath), err)
 			}
-			if err := os.WriteFile(fullPath, []byte(v), 0644); err != nil {
+			if err := os.WriteFile(fullPath, []byte(v), 0o600); err != nil {
 				return fmt.Errorf("write %s: %w", path, err)
 			}
 		case map[string]any:
@@ -111,7 +112,7 @@ func applyPatch(baseDir string, patch plan.GitOpsPatch) error {
 }
 
 func runGit(ctx context.Context, dir string, args ...string) error {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed tool/user-supplied hook, positional args, no shell
 	cmd.Dir = dir
 	cmd.Stderr = os.Stderr
 	if b, err := cmd.Output(); err != nil {
@@ -121,7 +122,7 @@ func runGit(ctx context.Context, dir string, args ...string) error {
 }
 
 func runGitOutput(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed tool/user-supplied hook, positional args, no shell
 	cmd.Dir = dir
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
@@ -133,7 +134,7 @@ func runGitOutput(ctx context.Context, dir string, args ...string) (string, erro
 }
 
 func runGHOutput(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd := exec.CommandContext(ctx, "gh", args...) // #nosec G204 -- fixed tool/user-supplied hook, positional args, no shell
 	cmd.Dir = dir
 	var buf bytes.Buffer
 	cmd.Stdout = &buf

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Package plan defines the versionable migration plan artifact (docs/design.md
 // §7, §9.6) and generates it from an inventory. The plan is what a human reviews
 // and approves in a PR before any execution.

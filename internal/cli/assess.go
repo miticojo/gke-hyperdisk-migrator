@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 package cli
 
 import (
@@ -80,14 +81,14 @@ No writes to the cluster or cloud APIs.`,
 		if err != nil {
 			return fmt.Errorf("marshal inventory: %w", err)
 		}
-		if err := os.WriteFile(outPath, data, 0o644); err != nil {
+		if err := os.WriteFile(outPath, data, 0o600); err != nil {
 			return fmt.Errorf("write inventory %s: %w", outPath, err)
 		}
 
 		// Write optional human-readable report.
 		if assessFlags.reportPath != "" {
 			report := buildAssessReport(inv)
-			if err := os.WriteFile(assessFlags.reportPath, []byte(report), 0o644); err != nil {
+			if err := os.WriteFile(assessFlags.reportPath, []byte(report), 0o600); err != nil {
 				return fmt.Errorf("write report %s: %w", assessFlags.reportPath, err)
 			}
 		}

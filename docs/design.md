@@ -217,7 +217,7 @@ For the `convert` fast path (zonal only), steps [4]–[5] are replaced by the in
 
 ```yaml
 plan:
-  cluster: gke-pd-to-hyperdisk-test
+  cluster: example-cluster
   generatedAt: 2026-06-04T10:00:00Z
   defaults:
     strategy: copy-migrate          # non-destructive

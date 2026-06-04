@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Package gitops detects which GitOps controller (if any) manages a workload,
 // from its labels and annotations (docs/design.md §9.3, architecture-diagrams §5).
 // Detection drives whether execute must coordinate via suspend/PR rather than

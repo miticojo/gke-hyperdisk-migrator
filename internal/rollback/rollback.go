@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Package rollback reverses a migration (docs/design.md §3.6):
 //   - Copy-Migrate: repoint workload back to the original PVC (still alive).
 //   - Convert: restore the disk from the mandatory pre-conversion snapshot.

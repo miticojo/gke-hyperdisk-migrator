@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 package gitops
 
 import (
@@ -87,7 +88,7 @@ func patchWorkloadManifest(dir, workload, oldClaim, newClaim, nodePool string) e
 			continue
 		}
 		path := filepath.Join(dir, e.Name())
-		b, err := os.ReadFile(path)
+		b, err := os.ReadFile(path) // #nosec G304 -- path is user-supplied input by design
 		if err != nil {
 			return err
 		}
@@ -99,7 +100,7 @@ func patchWorkloadManifest(dir, workload, oldClaim, newClaim, nodePool string) e
 		content = strings.ReplaceAll(content, "claimName: "+oldClaim, "claimName: "+newClaim)
 		// node pool selector value → target pool (replace any gke-nodepool value).
 		content = replaceNodePool(content, nodePool)
-		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			return err
 		}
 		return nil
@@ -175,7 +176,7 @@ func writeYAML(path string, obj any) error {
 	if err != nil {
 		return fmt.Errorf("marshal %s: %w", path, err)
 	}
-	return os.WriteFile(path, b, 0o644)
+	return os.WriteFile(path, b, 0o600)
 }
 
 func isYAML(name string) bool {

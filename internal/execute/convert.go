@@ -1,9 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
 package execute
 
 import (
 	"context"
 	"fmt"
-	"os/exec"
 
 	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
 )
@@ -168,18 +168,5 @@ func (e *Executor) rollbackConvert(ctx context.Context, item *plan.Item) error {
 		_ = e.k8s.WaitDeploymentRunningOnPool(ctx, item.Namespace, item.Workload, item.PVC, item.SourceNodePool, startTimeout)
 	}
 	item.Status = plan.StatusRolledBack
-	return nil
-}
-
-// runHook is a shared helper for executing user-provided shell hooks.
-func (e *Executor) runHook(ctx context.Context, hook string) error {
-	if hook == "" {
-		return nil
-	}
-	cmd := exec.CommandContext(ctx, hook)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("hook %q: %w: %s", hook, err, string(out))
-	}
 	return nil
 }

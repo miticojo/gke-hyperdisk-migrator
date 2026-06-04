@@ -1,6 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
 package tune
 
 import (
+	"context"
 	"testing"
 
 	"github.com/miticojo/gke-hyperdisk-migrator/internal/plan"
@@ -42,10 +44,10 @@ func TestTierPerformanceMapping(t *testing.T) {
 
 func TestDryRunSkipsMutation(t *testing.T) {
 	opts := Options{DryRun: true}
-	if err := Run(nil, nil, "ns", "pvc", "vac-gold", opts); err != nil {
+	if err := Run(context.TODO(), nil, "ns", "pvc", "vac-gold", opts); err != nil {
 		t.Errorf("dry-run should not error: %v", err)
 	}
-	if err := EnsureVAC(nil, nil, "vac-gold", 6000, 345, opts); err != nil {
+	if err := EnsureVAC(context.TODO(), nil, "vac-gold", 6000, 345, opts); err != nil {
 		t.Errorf("dry-run EnsureVAC should not error: %v", err)
 	}
 }

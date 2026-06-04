@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 package cli
 
 import (
@@ -87,5 +88,5 @@ func init() {
 	tuneCmd.Flags().Int64Var(&tuneFlags.throughput, "throughput", 0, "Throughput MiB/s for VAC creation")
 	tuneCmd.Flags().BoolVar(&tuneFlags.createVAC, "create-vac", true, "Create VAC if it does not exist")
 	tuneCmd.Flags().BoolVar(&tuneFlags.dryRun, "dry-run", true, "Validate without applying changes")
-	tuneCmd.MarkFlagRequired("pvc")
+	_ = tuneCmd.MarkFlagRequired("pvc")
 }

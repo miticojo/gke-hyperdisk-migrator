@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 package plan
 
 import (
@@ -11,8 +12,8 @@ func fixedNow() time.Time { return time.Date(2026, 6, 4, 10, 0, 0, 0, time.UTC) 
 
 func baseInventory() inventory.Inventory {
 	return inventory.Inventory{
-		Cluster:  "gke-pd-to-hyperdisk-test",
-		Project:  "giorgioc-cloud-apps",
+		Cluster:  "example-cluster",
+		Project:  "example-project",
 		Location: "europe-west1-b",
 		Volumes: []inventory.Volume{
 			{

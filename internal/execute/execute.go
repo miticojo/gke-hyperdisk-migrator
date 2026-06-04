@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Package execute implements the non-destructive state machine from
 // docs/design.md §6. It executes a versionable plan one item at a time,
 // idempotently, with dry-run support and progress callbacks.
@@ -136,7 +137,7 @@ func (e *Executor) drainSourcePools(ctx context.Context, indices []int) error {
 				"--ignore-daemonsets", "--delete-emptydir-data", "--force",
 				"--timeout=300s",
 			}
-			cmd := exec.CommandContext(ctx, "kubectl", args...)
+			cmd := exec.CommandContext(ctx, "kubectl", args...) // #nosec G204 -- fixed tool/user-supplied hook, positional args, no shell
 			if out, err := cmd.CombinedOutput(); err != nil {
 				return fmt.Errorf("kubectl drain node %s (pool %s): %w: %s", node, pool, err, strings.TrimSpace(string(out)))
 			}

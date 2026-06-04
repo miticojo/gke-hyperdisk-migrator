@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Package gcp wraps the Compute Engine and Cloud Monitoring APIs used by the
 // migrator. The Compute layer is always driven directly, never through Git,
 // because disks/snapshots are not Kubernetes objects (docs/design.md §9.1).
@@ -374,7 +375,7 @@ func (c *Compute) DeleteSnapshot(ctx context.Context, name string) error {
 // opt-in fast path only. The default Copy-Migrate path uses the native API.
 func (c *Compute) ConvertZonalDiskInPlace(ctx context.Context, zone, name, targetType string) error {
 	return c.retryCall(ctx, func(ctx context.Context) error {
-		cmd := exec.CommandContext(ctx, "gcloud", "compute", "disks", "convert", name,
+		cmd := exec.CommandContext(ctx, "gcloud", "compute", "disks", "convert", name, // #nosec G204 -- fixed gcloud CLI, positional args, no shell
 			"--project="+c.project, "--zone="+zone, "--target-disk-type="+targetType)
 		out, err := cmd.CombinedOutput()
 		if err != nil {

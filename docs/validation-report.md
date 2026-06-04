@@ -1,9 +1,9 @@
 # GKE Persistent Disk to Hyperdisk Migration Test: N2 to N4
 
 Date: 2026-06-03  
-Project: `giorgioc-cloud-apps`  
-Organization context: `giorgioc.altostrat.com`  
-Cluster: `gke-pd-to-hyperdisk-test`  
+Project: `example-project`  
+Organization context: `example.org`  
+Cluster: `example-cluster`  
 Zone: `europe-west1-b`
 
 ## 1. Problem Statement
@@ -76,10 +76,10 @@ source ranges: ALL_SUBNETWORKS_ALL_IP_RANGES
 The cluster also had master authorized networks enabled. The client public IP was temporarily authorized:
 
 ```bash
-gcloud container clusters update gke-pd-to-hyperdisk-test \
+gcloud container clusters update example-cluster \
   --zone=europe-west1-b \
   --enable-master-authorized-networks \
-  --master-authorized-networks=81.56.5.190/32
+  --master-authorized-networks=203.0.113.10/32
 ```
 
 ## 4. Infrastructure Created
@@ -101,7 +101,7 @@ gcloud compute networks subnets create gke-hd-test-subnet \
 The working cluster was created as a private-node GKE Standard cluster:
 
 ```bash
-gcloud container clusters create gke-pd-to-hyperdisk-test \
+gcloud container clusters create example-cluster \
   --zone=europe-west1-b \
   --num-nodes=1 \
   --machine-type=n2-standard-2 \
@@ -120,7 +120,7 @@ gcloud container clusters create gke-pd-to-hyperdisk-test \
 Result:
 
 ```text
-Cluster: gke-pd-to-hyperdisk-test
+Cluster: example-cluster
 Location: europe-west1-b
 Version: 1.35.3-gke.1389002
 Initial node pool: default-pool
@@ -245,7 +245,7 @@ An N4 node pool was created with Hyperdisk Balanced as the node boot disk type:
 
 ```bash
 gcloud container node-pools create n4-pool \
-  --cluster=gke-pd-to-hyperdisk-test \
+  --cluster=example-cluster \
   --zone=europe-west1-b \
   --machine-type=n4-standard-2 \
   --num-nodes=1 \
@@ -389,7 +389,7 @@ The pod started successfully on N4:
 ```text
 pod: pv-writer-959b587f4-mrh75
 status: Running
-node: gke-gke-pd-to-hyperdisk-test-n4-pool-d5091bb9-2rxk
+node: gke-example-cluster-n4-pool-d5091bb9-2rxk
 node pool: n4-pool
 machine type: n4-standard-2
 ```
@@ -397,7 +397,7 @@ machine type: n4-standard-2
 Kubernetes events confirmed successful volume attachment:
 
 ```text
-Normal  Scheduled               Successfully assigned default/pv-writer-959b587f4-mrh75 to gke-gke-pd-to-hyperdisk-test-n4-pool-d5091bb9-2rxk
+Normal  Scheduled               Successfully assigned default/pv-writer-959b587f4-mrh75 to gke-example-cluster-n4-pool-d5091bb9-2rxk
 Normal  SuccessfulAttachVolume  AttachVolume.Attach succeeded for volume "pvc-13843ff8-1153-4e19-9baf-6a32261edaf2"
 Normal  Started                 Container started
 ```
@@ -407,7 +407,7 @@ The Compute Engine disk was attached to the N4 instance:
 ```text
 type: hyperdisk-balanced
 users:
-- .../instances/gke-gke-pd-to-hyperdisk-test-n4-pool-d5091bb9-2rxk
+- .../instances/gke-example-cluster-n4-pool-d5091bb9-2rxk
 ```
 
 The persistent file contained both pre-migration and post-migration lines:
@@ -432,7 +432,7 @@ spec:
   csi:
     driver: pd.csi.storage.gke.io
     fsType: ext4
-    volumeHandle: projects/giorgioc-cloud-apps/zones/europe-west1-b/disks/pvc-13843ff8-1153-4e19-9baf-6a32261edaf2
+    volumeHandle: projects/example-project/zones/europe-west1-b/disks/pvc-13843ff8-1153-4e19-9baf-6a32261edaf2
 ```
 
 Important observation:
@@ -643,7 +643,7 @@ The test resources were intentionally left running for inspection at the end of 
 Cleanup cluster:
 
 ```bash
-gcloud container clusters delete gke-pd-to-hyperdisk-test \
+gcloud container clusters delete example-cluster \
   --zone=europe-west1-b
 ```
 
@@ -725,7 +725,7 @@ allowedTopologies:
 The resulting PV handles used regional disk paths:
 
 ```text
-projects/giorgioc-cloud-apps/regions/europe-west1/disks/pvc-...
+projects/example-project/regions/europe-west1/disks/pvc-...
 ```
 
 The disks had replicas in:
@@ -840,7 +840,7 @@ rpdstd-writer -> n4-pool
 All three Hyperdisk Balanced HA volumes attached successfully to:
 
 ```text
-gke-gke-pd-to-hyperdisk-test-n4-pool-d5091bb9-2rxk
+gke-example-cluster-n4-pool-d5091bb9-2rxk
 ```
 
 The `/data/heartbeat.log` files contained both:

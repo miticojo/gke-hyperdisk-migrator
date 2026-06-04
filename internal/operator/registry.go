@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Package operator holds the registry of known database operators and the rules
 // for detecting and migrating operator-managed workloads (docs/design.md §2.3).
 // Unknown operators must be stopped for SME review — never disk-surgered.

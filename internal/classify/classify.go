@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Package classify implements the per-volume strategy decision tree from
 // docs/design.md §2.1 and architecture-diagrams.md §1. It is pure logic over an
 // inventory.Volume: no cloud calls, fully unit-testable.

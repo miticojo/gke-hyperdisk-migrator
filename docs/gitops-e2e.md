@@ -1,7 +1,7 @@
 # GitOps e2e — Config Sync suspend
 
-Validated end-to-end on real GKE (`giorgioc-cloud-apps`, cluster
-`gke-pd-to-hyperdisk-test`) on 2026-06-04. This documents the one-time
+Validated end-to-end on real GKE (`<PROJECT>`, cluster
+`<CLUSTER>`) on 2026-06-04. This documents the one-time
 environment setup and the suspend flow the migrator implements.
 
 ## What suspend does (docs/design.md §9.2)
@@ -39,7 +39,7 @@ kubectl -n config-management-system rollout status deploy/reconciler-manager
 # 2. A Git repo holding the workload manifests under config/:
 #    storageclass.yaml, namespace.yaml, pvc.yaml (pd-balanced, RWO),
 #    deployment.yaml (nodeSelector → N2 pool, mounts the PVC, writes a heartbeat).
-gh repo create <org>/<repo> --private --source=. --push
+gh repo create <your-org>/<config-repo> --private --source=. --push
 
 # 3. Git creds secret + RootSync
 kubectl -n config-management-system create secret generic cs-e2e-git-creds \
@@ -51,7 +51,7 @@ metadata: {name: root-sync, namespace: config-management-system}
 spec:
   sourceFormat: unstructured
   git:
-    repo: https://github.com/<org>/<repo>
+    repo: https://github.com/<your-org>/<config-repo>
     branch: main
     dir: config
     auth: token
@@ -66,8 +66,8 @@ needs credentials — `gh auth setup-git` configures git to use the gh helper.
 
 ```bash
 export MIGRATOR_ACCESS_TOKEN=$(gcloud auth print-access-token)
-export MIGRATOR_PROJECT=giorgioc-cloud-apps
-export MIGRATOR_CLUSTER=gke-pd-to-hyperdisk-test
+export MIGRATOR_PROJECT=<PROJECT>
+export MIGRATOR_CLUSTER=<CLUSTER>
 export MIGRATOR_LOCATION=europe-west1-b
 
 migrator assess -n cs-demo -o inv.yaml
@@ -79,12 +79,12 @@ migrator execute -p plan.yaml --gitops=suspend --apply
 
 ```bash
 MIGRATOR_E2E_CS=1 \
-MIGRATOR_E2E_PROJECT=giorgioc-cloud-apps \
-MIGRATOR_E2E_CLUSTER=gke-pd-to-hyperdisk-test \
+MIGRATOR_E2E_PROJECT=<PROJECT> \
+MIGRATOR_E2E_CLUSTER=<CLUSTER> \
 MIGRATOR_E2E_LOCATION=europe-west1-b \
 MIGRATOR_E2E_SOURCE_NODE_POOL=default-pool \
 MIGRATOR_E2E_TARGET_NODE_POOL=n4-pool \
-MIGRATOR_E2E_KUBE_CONTEXT=gke_giorgioc-cloud-apps_europe-west1-b_gke-pd-to-hyperdisk-test \
+MIGRATOR_E2E_KUBE_CONTEXT=<KUBE_CONTEXT> \
 MIGRATOR_ACCESS_TOKEN=$(gcloud auth print-access-token) \
 go test -v -tags e2e -run TestConfigSyncSuspend ./test/e2e/
 ```
@@ -106,7 +106,7 @@ assess: configsync repo=… path=config
 ```bash
 kubectl delete rootsync -n config-management-system root-sync
 kubectl delete ns cs-demo
-gh repo delete <org>/<repo> --yes
+gh repo delete <your-org>/<config-repo> --yes
 gcloud compute disks delete <pv>-hd --zone=<zone>
 # optional: kubectl delete -f /tmp/config-sync.yaml
 ```
