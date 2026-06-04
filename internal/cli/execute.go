@@ -123,5 +123,5 @@ func init() {
 	executeCmd.Flags().BoolVar(&executeFlags.dryRun, "dry-run", true, "Validate without applying changes (set to false or use --apply to run for real)")
 	// --apply is the user-visible alias: "migrator execute --apply" reads naturally.
 	executeCmd.Flags().BoolVarP(&executeFlags.apply, "apply", "", false, "Apply changes for real (alias for --dry-run=false)")
-	executeCmd.Flags().StringVar(&executeFlags.gitops, "gitops", "", "GitOps coordination mode for managed workloads: suspend (pause→migrate→commit→resume). [experimental]")
+	executeCmd.Flags().StringVar(&executeFlags.gitops, "gitops", "", "GitOps coordination for managed workloads: suspend (pause→migrate→commit→resume) for Config Sync and Flux. [Config Sync e2e-validated; Flux implemented]")
 }

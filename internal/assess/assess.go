@@ -183,7 +183,8 @@ func correlateWorkload(ctx context.Context, kc *k8s.Client, pvc *corev1.Persiste
 	owner := gitops.Detect(dLabels, dAnnotations)
 	if owner.Controller != gitops.None {
 		g := &inventory.GitOpsOwner{Controller: string(owner.Controller), Owner: owner.Owner}
-		if owner.Controller == gitops.ConfigSync {
+		switch owner.Controller {
+		case gitops.ConfigSync:
 			// Path = directory of the managing manifest; Repo from the RootSync.
 			if srcPath != "" {
 				g.Path = pathDir(srcPath)
@@ -193,6 +194,15 @@ func correlateWorkload(ctx context.Context, kc *k8s.Client, pvc *corev1.Persiste
 			}
 			if g.Owner == "" {
 				g.Owner = "root-sync"
+			}
+		case gitops.Flux:
+			// Owner is "ns/name" of the Kustomization; resolve its repo + path.
+			ons, oname := splitGitOpsOwner(owner.Owner)
+			if oname != "" {
+				if repo, path, ferr := kc.GetFluxRepoPath(ctx, ons, oname); ferr == nil {
+					g.Repo = repo
+					g.Path = path
+				}
 			}
 		}
 		vol.GitOps = g
@@ -207,6 +217,14 @@ func pathDir(p string) string {
 		return p[:i]
 	}
 	return ""
+}
+
+// splitGitOpsOwner splits a "namespace/name" owner string.
+func splitGitOpsOwner(owner string) (ns, name string) {
+	if i := strings.Index(owner, "/"); i >= 0 {
+		return owner[:i], owner[i+1:]
+	}
+	return "", owner
 }
 
 // topWorkload resolves a pod's controller to a workload kind/name. A ReplicaSet

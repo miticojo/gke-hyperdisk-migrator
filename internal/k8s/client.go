@@ -7,6 +7,7 @@ package k8s
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -101,6 +102,34 @@ func (c *Client) GetRootSyncRepo(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return repo, nil
+}
+
+// GetFluxRepoPath resolves a Flux Kustomization (ns/name) to its Git repository
+// URL and sync path: spec.path on the Kustomization, and spec.url on the
+// GitRepository referenced by spec.sourceRef. Used by assess to populate the
+// GitOps repo/path so the suspend flow knows where to commit.
+func (c *Client) GetFluxRepoPath(ctx context.Context, namespace, name string) (repo, path string, err error) {
+	ksGVR := schema.GroupVersionResource{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Resource: "kustomizations"}
+	ks, err := c.Dynamic.Resource(ksGVR).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return "", "", fmt.Errorf("get kustomization %s/%s: %w", namespace, name, err)
+	}
+	path, _, _ = unstructured.NestedString(ks.Object, "spec", "path")
+	path = strings.TrimPrefix(path, "./")
+	srcKind, _, _ := unstructured.NestedString(ks.Object, "spec", "sourceRef", "kind")
+	srcName, _, _ := unstructured.NestedString(ks.Object, "spec", "sourceRef", "name")
+	srcNS, _, _ := unstructured.NestedString(ks.Object, "spec", "sourceRef", "namespace")
+	if srcNS == "" {
+		srcNS = namespace
+	}
+	if srcKind == "GitRepository" && srcName != "" {
+		grGVR := schema.GroupVersionResource{Group: "source.toolkit.fluxcd.io", Version: "v1", Resource: "gitrepositories"}
+		gr, gerr := c.Dynamic.Resource(grGVR).Namespace(srcNS).Get(ctx, srcName, metav1.GetOptions{})
+		if gerr == nil {
+			repo, _, _ = unstructured.NestedString(gr.Object, "spec", "url")
+		}
+	}
+	return repo, path, nil
 }
 
 // ListNodeNamesByPool returns the names of all nodes belonging to a GKE node

@@ -76,7 +76,12 @@ migrator execute --plan=plan.yaml --gitops=suspend   # sospende reconciler, poi 
 migrator execute --plan=plan.yaml --gitops=pr        # lavora tramite PR su Git
 ```
 
-Supporto per ArgoCD, Flux e Config Sync è implementato ma non ancora testato end-to-end. Usare con cautela in ambienti GitOps critici.
+Stato suspend mode:
+- **Config Sync**: implementato e **validato e2e** su GKE (pausa via scaling del reconciler, commit dello stato finale su Git, no-drift al resume — vedi [docs/gitops-e2e.md](docs/gitops-e2e.md)).
+- **Flux**: implementato (pausa via `spec.suspend` sulla Kustomization, stesso commit-to-Git); **non ancora validato e2e**.
+- **ArgoCD**: detection presente, flusso suspend non ancora completo.
+
+PR mode è ancora sperimentale. Usare con cautela in ambienti GitOps critici.
 
 ## Operator-managed [experimental]
 

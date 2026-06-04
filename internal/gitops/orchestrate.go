@@ -16,46 +16,52 @@ const (
 	csRootReconciler    = "root-reconciler"
 )
 
-// SuspendPause pauses Config Sync for the migration window (docs/design.md §9.2).
+// SuspendPause pauses GitOps reconciliation for the migration window so the
+// imperative Copy-Migrate is not reverted (docs/design.md §9.2). The pause
+// primitive differs per controller:
 //
-// The object-level opt-out annotation (configmanagement.gke.io/managed:disabled)
-// only works when declared in the Git source — setting it live is itself
-// reverted by the reconciler. So to reliably stop reconciliation we scale the
-// Config Sync reconciler to zero. Because the reconciler-manager controller owns
-// the root-reconciler Deployment and would scale it back up, we pause the
-// manager first, then the reconciler. Resume restores the manager, which
-// recreates the reconciler.
+//   - Config Sync: scale the reconciler to zero (reconciler-manager first, since
+//     it owns root-reconciler). The live managed:disabled annotation is itself
+//     reverted as drift, so reconciler-scaling is the reliable pause.
+//   - Flux: set spec.suspend=true on the owning Kustomization — the documented,
+//     reconciler-honored pause (it is not treated as drift).
 //
-// It is a no-op when the plan has no Config Sync–managed items.
+// It is a no-op when the plan has no committable GitOps work.
 func SuspendPause(ctx context.Context, kc *k8s.Client, p plan.Plan) error {
-	if !hasConfigSyncWork(p) {
-		return nil
+	if hasConfigSyncWork(p) {
+		if err := kc.ScaleDeployment(ctx, csNamespace, csReconcilerManager, 0); err != nil {
+			return fmt.Errorf("pause Config Sync reconciler-manager: %w", err)
+		}
+		if err := kc.ScaleDeployment(ctx, csNamespace, csRootReconciler, 0); err != nil {
+			return fmt.Errorf("pause Config Sync root-reconciler: %w", err)
+		}
 	}
-	if err := kc.ScaleDeployment(ctx, csNamespace, csReconcilerManager, 0); err != nil {
-		return fmt.Errorf("pause Config Sync reconciler-manager: %w", err)
+
+	for _, owner := range fluxOwners(p) {
+		ns, name := splitOwner(owner)
+		if err := kc.SetFluxSuspend(ctx, ns, name, true); err != nil {
+			return fmt.Errorf("suspend Flux kustomization %s: %w", owner, err)
+		}
 	}
-	if err := kc.ScaleDeployment(ctx, csNamespace, csRootReconciler, 0); err != nil {
-		return fmt.Errorf("pause Config Sync root-reconciler: %w", err)
-	}
-	// Give in-flight reconcile loops a moment to stop before mutating workloads.
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(5 * time.Second):
+
+	if hasConfigSyncWork(p) || len(fluxOwners(p)) > 0 {
+		// Let in-flight reconcile loops settle before mutating workloads.
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Second):
+		}
 	}
 	return nil
 }
 
-// ResumeCommit commits the post-migration state to Git for each migrated Config
-// Sync item, then restores the Config Sync reconciler so it reconciles against a
-// repo that already matches the cluster (no drift, no revert).
+// ResumeCommit commits the post-migration state to Git for each migrated GitOps
+// item, then restores reconciliation so the controller reconciles against a repo
+// that already matches the cluster (no drift, no revert).
 func ResumeCommit(ctx context.Context, kc *k8s.Client, p plan.Plan) error {
-	if !hasConfigSyncWork(p) {
-		return nil
-	}
 	for i := range p.Items {
 		it := &p.Items[i]
-		if !isConfigSyncManaged(it) || it.Status != plan.StatusMigrated {
+		if !isGitOpsManaged(it) || it.Status != plan.StatusMigrated {
 			continue
 		}
 		claim, _, pv := execute.TargetNames(it)
@@ -64,22 +70,50 @@ func ResumeCommit(ctx context.Context, kc *k8s.Client, p plan.Plan) error {
 			return fmt.Errorf("commit migrated state for %s/%s: %w", it.Namespace, it.Workload, err)
 		}
 	}
-	// Restore reconciliation: the manager re-creates/scales the root-reconciler.
-	if err := kc.ScaleDeployment(ctx, csNamespace, csReconcilerManager, 1); err != nil {
-		return fmt.Errorf("resume Config Sync reconciler-manager: %w", err)
+
+	if hasConfigSyncWork(p) {
+		// The manager re-creates/scales the root-reconciler.
+		if err := kc.ScaleDeployment(ctx, csNamespace, csReconcilerManager, 1); err != nil {
+			return fmt.Errorf("resume Config Sync reconciler-manager: %w", err)
+		}
+	}
+	for _, owner := range fluxOwners(p) {
+		ns, name := splitOwner(owner)
+		if err := kc.SetFluxSuspend(ctx, ns, name, false); err != nil {
+			return fmt.Errorf("resume Flux kustomization %s: %w", owner, err)
+		}
 	}
 	return nil
 }
 
 func hasConfigSyncWork(p plan.Plan) bool {
 	for i := range p.Items {
-		if isConfigSyncManaged(&p.Items[i]) {
+		if isControllerManaged(&p.Items[i], ConfigSync) {
 			return true
 		}
 	}
 	return false
 }
 
-func isConfigSyncManaged(it *plan.Item) bool {
-	return it.GitOps != nil && it.GitOps.Controller == string(ConfigSync) && it.GitOps.Repo != ""
+// fluxOwners returns the distinct Flux Kustomization owners ("ns/name") that
+// have committable work in the plan.
+func fluxOwners(p plan.Plan) []string {
+	seen := map[string]bool{}
+	var out []string
+	for i := range p.Items {
+		it := &p.Items[i]
+		if isControllerManaged(it, Flux) && it.GitOps.Owner != "" && !seen[it.GitOps.Owner] {
+			seen[it.GitOps.Owner] = true
+			out = append(out, it.GitOps.Owner)
+		}
+	}
+	return out
+}
+
+func isGitOpsManaged(it *plan.Item) bool {
+	return isControllerManaged(it, ConfigSync) || isControllerManaged(it, Flux)
+}
+
+func isControllerManaged(it *plan.Item, c Controller) bool {
+	return it.GitOps != nil && it.GitOps.Controller == string(c) && it.GitOps.Repo != ""
 }

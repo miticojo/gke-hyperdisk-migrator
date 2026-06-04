@@ -9,6 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 )
 
@@ -190,6 +191,19 @@ func (c *Client) PatchStatefulSetNodeSelector(ctx context.Context, namespace, na
 	_, err := c.Typed.AppsV1().StatefulSets(namespace).Patch(ctx, name, types.StrategicMergePatchType, patch, metav1.PatchOptions{})
 	if err != nil {
 		return fmt.Errorf("patch statefulset %s/%s nodeSelector: %w", namespace, name, err)
+	}
+	return nil
+}
+
+// SetFluxSuspend sets spec.suspend on a Flux Kustomization. This is the
+// documented, reconciler-honored pause: suspend=true stops Flux reconciling the
+// workload during migration; suspend=false resumes it (docs/design.md §9.3).
+func (c *Client) SetFluxSuspend(ctx context.Context, namespace, name string, suspend bool) error {
+	gvr := schema.GroupVersionResource{Group: "kustomize.toolkit.fluxcd.io", Version: "v1", Resource: "kustomizations"}
+	patch := []byte(fmt.Sprintf(`{"spec":{"suspend":%t}}`, suspend))
+	_, err := c.Dynamic.Resource(gvr).Namespace(namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{})
+	if err != nil {
+		return fmt.Errorf("set flux suspend=%t on %s/%s: %w", suspend, namespace, name, err)
 	}
 	return nil
 }
