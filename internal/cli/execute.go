@@ -1,0 +1,99 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/spf13/cobra"
+
+	"github.com/giorgioc/gke-hyperdisk-migrator/internal/execute"
+	"github.com/giorgioc/gke-hyperdisk-migrator/internal/gcp"
+	"github.com/giorgioc/gke-hyperdisk-migrator/internal/k8s"
+	"github.com/giorgioc/gke-hyperdisk-migrator/internal/plan"
+)
+
+var executeFlags struct {
+	planPath string
+	dryRun   bool
+}
+
+var executeCmd = &cobra.Command{
+	Use:   "execute",
+	Short: "Execute a migration plan (one workload at a time, gated)",
+	Long: `Execute the migration plan produced by "plan". Each workload is migrated
+one at a time following the state machine from design.md §6:
+
+  pre-check → app-consistency gate → snapshot → new disk → new PV/PVC →
+  cutover → start → verify gate → (optionally cleanup)
+
+Always runs as --dry-run by default. Pass --apply to perform real mutations.
+The source disk remains intact until cleanup.`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		ctx := cmd.Context()
+
+		p, err := plan.Load(executeFlags.planPath)
+		if err != nil {
+			return fmt.Errorf("load plan: %w", err)
+		}
+
+		kc, err := k8s.NewFromKubeconfig(rootFlags.kubeCtx)
+		if err != nil {
+			return fmt.Errorf("k8s client: %w", err)
+		}
+
+		compute, err := gcp.NewCompute(ctx, rootFlags.project)
+		if err != nil {
+			return fmt.Errorf("compute client: %w", err)
+		}
+		defer compute.Close()
+
+		exec := execute.New(kc, compute, p, execute.Options{
+			DryRun:         executeFlags.dryRun,
+			StatusCallback: savePlanCallback(executeFlags.planPath),
+		})
+
+		updated, err := exec.Run(ctx)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "execute error: %v\n", err)
+			// Save partial progress.
+			_ = savePlanCallback(executeFlags.planPath)(updated)
+			return err
+		}
+
+		_ = savePlanCallback(executeFlags.planPath)(updated)
+		printExecuteSummary(updated)
+		return nil
+	},
+}
+
+func savePlanCallback(path string) func(plan.Plan) error {
+	return func(p plan.Plan) error {
+		if err := plan.Save(p, path); err != nil {
+			return fmt.Errorf("save plan status: %w", err)
+		}
+		return nil
+	}
+}
+
+func printExecuteSummary(p plan.Plan) {
+	migrated, rolled, inprog := 0, 0, 0
+	for _, it := range p.Items {
+		switch it.Status {
+		case plan.StatusMigrated:
+			migrated++
+		case plan.StatusRolledBack:
+			rolled++
+		case plan.StatusInProgress:
+			inprog++
+		}
+	}
+	fmt.Fprintf(os.Stderr, "execute complete: %d migrated, %d rolled back, %d in-progress\n",
+		migrated, rolled, inprog)
+}
+
+func init() {
+	rootCmd.AddCommand(executeCmd)
+
+	executeCmd.Flags().StringVarP(&executeFlags.planPath, "plan", "p", "plan.yaml", "Migration plan file")
+	executeCmd.Flags().BoolVar(&executeFlags.dryRun, "dry-run", true, "Validate without applying changes")
+}

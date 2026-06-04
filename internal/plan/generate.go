@@ -66,11 +66,13 @@ func buildItem(v inventory.Volume, opts GenerateOptions, tiers []sizing.Tier) It
 	dec := classify.Classify(v, classify.Options{PreferConvert: opts.PreferConvert})
 
 	item := Item{
-		Namespace:    v.Namespace,
-		Workload:     v.Workload,
-		WorkloadKind: v.WorkloadKind,
-		PVC:          v.PVC,
-		PV:           v.PV,
+		Namespace:          v.Namespace,
+		Workload:           v.Workload,
+		WorkloadKind:       v.WorkloadKind,
+		StatefulSetOrdinal: v.StatefulSetOrdinal,
+		PVC:                v.PVC,
+		PV:                 v.PV,
+		SourceNodePool:     v.NodePool,
 		SourceDisk: SourceDisk{
 			Name:         v.Source.Name,
 			Type:         v.Source.Type,
@@ -79,10 +81,16 @@ func buildItem(v inventory.Volume, opts GenerateOptions, tiers []sizing.Tier) It
 			Region:       v.Source.Region,
 			ReplicaZones: v.Source.ReplicaZones,
 			SizeGi:       v.Source.SizeGi,
+			FSType:       v.Source.FSType,
 		},
 		Strategy: string(dec.Strategy),
 		Reason:   dec.Reason,
 		Gates:    opts.Gates,
+	}
+
+	if v.Operator != nil {
+		item.OperatorGVK = v.Operator.GVK
+		item.OperatorName = v.Operator.Name
 	}
 
 	// Stop / manual-review and no-op items carry no actionable target.
@@ -103,14 +111,12 @@ func buildItem(v inventory.Volume, opts GenerateOptions, tiers []sizing.Tier) It
 	}
 	tier, ok := sizing.QuantizeTier(rec, tiers)
 	tierName := tier.Name
-	if !ok {
-		tierName = tier.Name + "+over-cap"
-	}
 
 	item.Target = Target{
 		DiskType: dec.TargetDiskType,
 		Tier:     tierName,
 		NodePool: opts.TargetNodePool,
+		OverCap:  !ok,
 	}
 	item.Sizing = Sizing{
 		ObservedP99IOPS:   v.Sizing.ObservedP99IOPS,

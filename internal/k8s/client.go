@@ -1,0 +1,223 @@
+// Package k8s wraps client-go for the cluster reads `assess` needs and the
+// gated mutations `execute`/`rollback` perform. Kubernetes objects are the
+// GitOps-owned layer; in GitOps mode these mutations are replaced by commits
+// (docs/design.md §9), so they are isolated behind this client.
+package k8s
+
+import (
+	"context"
+	"fmt"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/clientcmd"
+)
+
+// Client bundles a typed clientset and a dynamic client (for tracing arbitrary
+// CRD owners) against one cluster context.
+type Client struct {
+	Typed   kubernetes.Interface
+	Dynamic dynamic.Interface
+}
+
+// NewFromKubeconfig builds a Client from the default kubeconfig loading rules,
+// optionally overriding the context.
+func NewFromKubeconfig(contextName string) (*Client, error) {
+	rules := clientcmd.NewDefaultClientConfigLoadingRules()
+	overrides := &clientcmd.ConfigOverrides{}
+	if contextName != "" {
+		overrides.CurrentContext = contextName
+	}
+	cfg, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, overrides).ClientConfig()
+	if err != nil {
+		return nil, fmt.Errorf("load kubeconfig: %w", err)
+	}
+	typed, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("typed client: %w", err)
+	}
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("dynamic client: %w", err)
+	}
+	return &Client{Typed: typed, Dynamic: dyn}, nil
+}
+
+// ListPVCs returns all PVCs across namespaces (or one namespace if set).
+func (c *Client) ListPVCs(ctx context.Context, namespace string) ([]corev1.PersistentVolumeClaim, error) {
+	l, err := c.Typed.CoreV1().PersistentVolumeClaims(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list pvcs: %w", err)
+	}
+	return l.Items, nil
+}
+
+// GetPV fetches a PersistentVolume by name.
+func (c *Client) GetPV(ctx context.Context, name string) (*corev1.PersistentVolume, error) {
+	return c.Typed.CoreV1().PersistentVolumes().Get(ctx, name, metav1.GetOptions{})
+}
+
+// GetStorageClass fetches a StorageClass by name.
+func (c *Client) GetStorageClass(ctx context.Context, name string) (*storagev1.StorageClass, error) {
+	return c.Typed.StorageV1().StorageClasses().Get(ctx, name, metav1.GetOptions{})
+}
+
+// ListPodsForPVC returns pods in a namespace that mount the given PVC.
+func (c *Client) ListPodsForPVC(ctx context.Context, namespace, pvc string) ([]corev1.Pod, error) {
+	pods, err := c.Typed.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list pods: %w", err)
+	}
+	var out []corev1.Pod
+	for _, p := range pods.Items {
+		for _, v := range p.Spec.Volumes {
+			if v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ClaimName == pvc {
+				out = append(out, p)
+			}
+		}
+	}
+	return out, nil
+}
+
+// GetNodePool returns the GKE node pool label of a node.
+func (c *Client) GetNodePool(ctx context.Context, nodeName string) (string, string, error) {
+	n, err := c.Typed.CoreV1().Nodes().Get(ctx, nodeName, metav1.GetOptions{})
+	if err != nil {
+		return "", "", fmt.Errorf("get node %s: %w", nodeName, err)
+	}
+	pool := n.Labels["cloud.google.com/gke-nodepool"]
+	machine := n.Labels["node.kubernetes.io/instance-type"]
+	if machine == "" {
+		machine = n.Labels["beta.kubernetes.io/instance-type"]
+	}
+	return pool, machine, nil
+}
+
+// ScaleDeployment sets the replica count of a Deployment.
+func (c *Client) ScaleDeployment(ctx context.Context, namespace, name string, replicas int32) error {
+	s, err := c.Typed.AppsV1().Deployments(namespace).GetScale(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("get scale %s/%s: %w", namespace, name, err)
+	}
+	s.Spec.Replicas = replicas
+	_, err = c.Typed.AppsV1().Deployments(namespace).UpdateScale(ctx, name, s, metav1.UpdateOptions{})
+	if err != nil {
+		return fmt.Errorf("scale %s/%s to %d: %w", namespace, name, replicas, err)
+	}
+	return nil
+}
+
+// ScaleStatefulSet sets the replica count of a StatefulSet.
+func (c *Client) ScaleStatefulSet(ctx context.Context, namespace, name string, replicas int32) error {
+	s, err := c.Typed.AppsV1().StatefulSets(namespace).GetScale(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("get scale %s/%s: %w", namespace, name, err)
+	}
+	s.Spec.Replicas = replicas
+	_, err = c.Typed.AppsV1().StatefulSets(namespace).UpdateScale(ctx, name, s, metav1.UpdateOptions{})
+	if err != nil {
+		return fmt.Errorf("scale statefulset %s/%s to %d: %w", namespace, name, replicas, err)
+	}
+	return nil
+}
+
+// GetStatefulSet fetches a StatefulSet.
+func (c *Client) GetStatefulSet(ctx context.Context, namespace, name string) (*appsv1.StatefulSet, error) {
+	return c.Typed.AppsV1().StatefulSets(namespace).Get(ctx, name, metav1.GetOptions{})
+}
+
+// GetDeployment fetches a Deployment.
+func (c *Client) GetDeployment(ctx context.Context, namespace, name string) (*appsv1.Deployment, error) {
+	return c.Typed.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+}
+
+// PatchDeployment applies a strategic-merge or JSON patch to a Deployment.
+func (c *Client) PatchDeployment(ctx context.Context, namespace, name string, pt types.PatchType, data []byte) error {
+	_, err := c.Typed.AppsV1().Deployments(namespace).Patch(ctx, name, pt, data, metav1.PatchOptions{})
+	if err != nil {
+		return fmt.Errorf("patch deployment %s/%s: %w", namespace, name, err)
+	}
+	return nil
+}
+
+// CreatePV creates a static PersistentVolume (idempotent: AlreadyExists is ok).
+func (c *Client) CreatePV(ctx context.Context, pv *corev1.PersistentVolume) error {
+	_, err := c.Typed.CoreV1().PersistentVolumes().Create(ctx, pv, metav1.CreateOptions{})
+	if err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("create pv %s: %w", pv.Name, err)
+	}
+	return nil
+}
+
+// CreatePVC creates a PersistentVolumeClaim (idempotent).
+func (c *Client) CreatePVC(ctx context.Context, pvc *corev1.PersistentVolumeClaim) error {
+	_, err := c.Typed.CoreV1().PersistentVolumeClaims(pvc.Namespace).Create(ctx, pvc, metav1.CreateOptions{})
+	if err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("create pvc %s/%s: %w", pvc.Namespace, pvc.Name, err)
+	}
+	return nil
+}
+
+// GetPVC fetches a PVC.
+func (c *Client) GetPVC(ctx context.Context, namespace, name string) (*corev1.PersistentVolumeClaim, error) {
+	return c.Typed.CoreV1().PersistentVolumeClaims(namespace).Get(ctx, name, metav1.GetOptions{})
+}
+
+// PVCExists reports whether a PVC exists.
+func (c *Client) PVCExists(ctx context.Context, namespace, name string) (bool, error) {
+	_, err := c.GetPVC(ctx, namespace, name)
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// GetCR fetches a Custom Resource by GVR, namespace, and name using the
+// dynamic client. Returns nil, nil if not found.
+func (c *Client) GetCR(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string) (*unstructured.Unstructured, error) {
+	obj, err := c.Dynamic.Resource(gvr).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get cr %s/%s: %w", namespace, name, err)
+	}
+	return obj, nil
+}
+
+// PatchCR applies a JSON patch to a Custom Resource.
+func (c *Client) PatchCR(ctx context.Context, gvr schema.GroupVersionResource, namespace, name string, data []byte) error {
+	_, err := c.Dynamic.Resource(gvr).Namespace(namespace).Patch(ctx, name, types.JSONPatchType, data, metav1.PatchOptions{})
+	if err != nil {
+		return fmt.Errorf("patch cr %s/%s: %w", namespace, name, err)
+	}
+	return nil
+}
+
+// GVR is a convenience constructor for schema.GroupVersionResource.
+func GVR(group, version, resource string) schema.GroupVersionResource {
+	return schema.GroupVersionResource{Group: group, Version: version, Resource: resource}
+}
+
+// PodEventsForPVC returns recent events referencing a PVC's pods, used by verify
+// to confirm SuccessfulAttachVolume.
+func (c *Client) PodEvents(ctx context.Context, namespace, podName string) ([]corev1.Event, error) {
+	evs, err := c.Typed.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{
+		FieldSelector: fmt.Sprintf("involvedObject.name=%s", podName),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list events for %s: %w", podName, err)
+	}
+	return evs.Items, nil
+}
