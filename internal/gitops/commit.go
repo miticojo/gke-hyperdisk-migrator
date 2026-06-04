@@ -16,7 +16,7 @@ import (
 )
 
 // CommitMigratedState reconciles the GitOps repo with the post-migration
-// cluster state (docs/design.md §9.2 suspend mode: "committa lo stato finale in
+// cluster state (docs/design.md §9.2 suspend mode: "commit the final state to
 // Git"). For a Copy-Migrate item it:
 //
 //   - patches the workload manifest in the repo to point at the new PVC and the

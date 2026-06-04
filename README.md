@@ -4,132 +4,135 @@
 [![Go Report Card](https://goreportcard.com/badge/github.com/miticojo/gke-hyperdisk-migrator)](https://goreportcard.com/report/github.com/miticojo/gke-hyperdisk-migrator)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-CLI in Go per la migrazione non distruttiva di workload GKE da **Persistent Disk** (nodi N2/N2D) a **Hyperdisk** (nodi N4/N4D/N4A). Il disco sorgente rimane intatto e riattaccabile fino a validazione superata.
+A Go CLI for the **non-destructive** migration of GKE workloads from **Persistent Disk** (N2/N2D nodes) to **Hyperdisk** (N4/N4D/N4A nodes). The source disk stays intact and re-attachable until validation passes.
 
-> **Stato:** beta — logica core e flusso Copy-Migrate validati end-to-end su GKE reale. GitOps mode e operator-managed strategy sono marcati **[experimental]** e non vanno usati in produzione senza ulteriori test.
+> **Status:** beta — the core logic and the Copy-Migrate flow are validated end-to-end on real GKE. GitOps mode and the operator-managed strategy are marked **[experimental]** and should not be used in production without further testing.
 
 ---
 
-## Perché
+## Why
 
-I nodi N4/N4D/N4A non supportano Persistent Disk: parlano solo Hyperdisk. Spostare un workload stateful su N4 è quindi una migrazione di storage. Questo tool la rende un'operazione controllata, ripetibile e reversibile.
+N4/N4D/N4A nodes do not support Persistent Disk — they speak only Hyperdisk. Moving a stateful workload to N4 is therefore, underneath, a storage migration. This tool makes it a controlled, repeatable and reversible operation.
 
-## Principio guida
+## Guiding principle
 
-**Non distruttivo per default.** L'unità atomica è il singolo PVC; il disco sorgente resta vivo e riattaccabile fino a validazione superata. La conversione in-place permanente (`convert`) è una fast-path opt-in solo per dischi zonali.
+**Non-destructive by default.** The atomic unit is a single PVC; the source disk stays alive and re-attachable until validation passes. The permanent in-place conversion (`convert`) is an opt-in fast path, zonal disks only.
 
-## Installazione
+## Installation
 
-**Binario pre-compilato (consigliato)** — scarica dall'ultima [release](https://github.com/miticojo/gke-hyperdisk-migrator/releases) l'archivio per la tua piattaforma (macOS arm64/x64, Linux arm64/x64), verifica il checksum e mettilo nel PATH:
+**Pre-built binary (recommended)** — download the archive for your platform from the latest [release](https://github.com/miticojo/gke-hyperdisk-migrator/releases) (macOS arm64/x64, Linux arm64/x64), verify the checksum, and put it on your PATH:
 
 ```bash
-tar xzf migrator_v0.1.0_darwin_arm64.tar.gz
-sudo mv migrator_v0.1.0_darwin_arm64/migrator /usr/local/bin/migrator
+tar xzf migrator_v0.1.1_darwin_arm64.tar.gz
+sudo mv migrator_v0.1.1_darwin_arm64/migrator /usr/local/bin/migrator
 migrator version
 ```
 
-**Da sorgente:**
+**From source:**
 
 ```bash
 go install github.com/miticojo/gke-hyperdisk-migrator/cmd/migrator@latest
-# oppure:
-make build              # → ./bin/migrator
-make release VERSION=v0.1.0   # → ./dist/*.tar.gz + checksums.txt (tutte le piattaforme)
+# or:
+make build                     # → ./bin/migrator
+make release VERSION=v0.1.1    # → ./dist/*.tar.gz + checksums.txt (all platforms)
 ```
 
-**Prerequisiti runtime:** `gcloud` autenticato, `kubectl` configurato sul cluster target. (`gcloud` serve anche per la strategia `convert` in-place.) Build: Go 1.26+.
+**Runtime prerequisites:** authenticated `gcloud`, `kubectl` configured for the target cluster. (`gcloud` is also used by the in-place `convert` strategy.) Build: Go 1.26+.
 
-## Documentazione & uso con agenti AI
+## Documentation & use with AI agents
 
-- **[docs/cli-guide.md](docs/cli-guide.md)** — guida CLI completa: ogni sottocomando, flag, esempi, workflow.
-- **AI skill** ([skills/gke-hyperdisk-migrator/](skills/gke-hyperdisk-migrator/)) — skill installabile per usare il tool con Claude Code o altri agenti: l'agente impara assess→plan→execute→verify→cleanup e le garanzie di sicurezza. Pacchetto: `skills/gke-hyperdisk-migrator.skill`.
+- **[docs/cli-guide.md](docs/cli-guide.md)** — full CLI guide: every subcommand, flag, example and workflow.
+- **AI skill** ([skills/gke-hyperdisk-migrator/](skills/gke-hyperdisk-migrator/)) — an installable skill to drive the tool from Claude Code or other agents: the agent learns the assess→plan→execute→verify→cleanup flow and the safety guarantees. Packaged as `skills/gke-hyperdisk-migrator.skill`.
 
-## Workflow rapido
+## Quick start
 
 ```bash
-# 1. Inventario + sizing (read-only, sicuro in produzione)
+# 1. Inventory + sizing (read-only, safe in production)
 migrator assess --project=my-project --cluster=my-cluster --location=europe-west1-b
 
-# 2. Piano dichiarativo (read-only, da rivedere in PR)
+# 2. Declarative plan (read-only, review it in a PR)
 migrator plan --project=my-project --cluster=my-cluster \
-  --target-node-pool=n4-pool --output=plan.yaml
+  --target-pool=n4-pool --output=plan.yaml
 
-# 3. Esecuzione (dry-run per default)
-migrator execute --plan=plan.yaml --dry-run
+# 3. Execution (dry-run by default)
+migrator execute --plan=plan.yaml
 
-# 4. Esecuzione reale (un workload alla volta, idempotente)
-migrator execute --plan=plan.yaml --dry-run=false
+# 4. Real execution (one workload at a time, idempotent)
+migrator execute --plan=plan.yaml --apply
 
-# 5. Verifica post-migrazione (read-only)
+# 5. Post-migration verification (read-only)
 migrator verify --plan=plan.yaml
 
-# 6. Cleanup (sorgenti rimossi solo dopo verify OK)
+# 6. Cleanup (sources removed only after verify passes)
 migrator cleanup --plan=plan.yaml --force
 ```
 
-## Le quattro strategie
+## The four strategies
 
-| Strategia | Quando | Distruttiva | Stato |
+| Strategy | When | Destructive | Status |
 |---|---|---|---|
-| **Copy-Migrate** (default) | zonale e regionale | No — sorgente intatto fino a cleanup | ✅ stabile |
-| **Convert** (opt-in `--strategy=convert`) | solo zonale | Sì (permanente) | ✅ stabile |
-| **Operator-managed** | risorse gestite da CRD (DB operator) | No | 🧪 experimental |
-| _Regionale (HDBHA)_ | sottocaso Copy-Migrate per dischi regionali | No | ✅ stabile |
+| **Copy-Migrate** (default) | zonal and regional | No — source intact until cleanup | ✅ stable |
+| **Convert** (opt-in `--strategy=convert`) | zonal only | Yes (permanent) | ✅ stable |
+| **Operator-managed** | CRD-managed resources (DB operators) | No | 🧪 experimental |
+| _Regional (HDBHA)_ | Copy-Migrate sub-case for regional disks | No | ✅ stable |
 
-## Garanzie di sicurezza
+## Safety guarantees
 
-- `assess` / `plan` / `verify` sono **read-only** e sicuri in produzione.
-- Tutto ciò che scrive usa `--dry-run=true` per default.
-- Snapshot obbligatorio e bloccante prima di qualsiasi mutazione.
-- Gate applicativi (hook pre-detach e health hook post-attach) non aggirabili.
-- Idempotenza e ripresa dopo interruzione: ogni step verifica lo stato corrente prima di agire.
-- Risorse operator-managed: mai disk-surgery; CRD ignota → stop e richiesta revisione SME.
+- `assess` / `plan` / `verify` are **read-only** and safe to run in production.
+- Everything that writes runs as `--dry-run` by default; pass `--apply` to act.
+- A snapshot is mandatory and blocking before any mutation.
+- Application gates (pre-detach hook and post-attach health hook) are non-bypassable.
+- Idempotent and resumable: every step checks current state before acting.
+- Operator-managed resources: never disk surgery; unknown CRD → stop and request SME review.
 
 ## GitOps mode [experimental]
 
 ```bash
-migrator execute --plan=plan.yaml --gitops=suspend   # sospende reconciler, poi riprende
-migrator execute --plan=plan.yaml --gitops=pr        # lavora tramite PR su Git
+migrator execute --plan=plan.yaml --apply --gitops=suspend   # pause reconciler, migrate, commit, resume
 ```
 
-Stato suspend mode:
-- **Config Sync**: implementato e **validato e2e** su GKE (pausa via scaling del reconciler, commit dello stato finale su Git, no-drift al resume — vedi [docs/gitops-e2e.md](docs/gitops-e2e.md)).
-- **Flux**: implementato (pausa via `spec.suspend` sulla Kustomization, stesso commit-to-Git); **non ancora validato e2e**.
-- **ArgoCD**: detection presente, flusso suspend non ancora completo.
+Suspend-mode status:
+- **Config Sync**: implemented and **validated end-to-end** on GKE (pause by scaling the reconciler, commit the final state to Git, no drift on resume — see [docs/gitops-e2e.md](docs/gitops-e2e.md)).
+- **Flux**: implemented (pause via `spec.suspend` on the Kustomization, same commit-to-Git); **not yet validated end-to-end**.
+- **ArgoCD**: detection present, suspend flow not yet complete.
 
-PR mode è ancora sperimentale. Usare con cautela in ambienti GitOps critici.
+PR mode is still experimental. Use with care in critical GitOps environments.
 
 ## Operator-managed [experimental]
 
-La detection CRD via `ownerReferences` e il registry degli operatori noti (CloudNativePG, Percona, Strimzi, ECK) sono funzionanti. Il flusso di migrazione via CR patch è un proof-of-concept: la sostituzione dei membri e lo switchover non sono testati end-to-end su cluster reale. CRD ignota → stop automatico.
+CRD detection via `ownerReferences` and the known-operator registry (CloudNativePG, Percona, Strimzi, ECK) work. The CR-patch migration flow is a proof of concept: member replacement and switchover are not yet tested end-to-end on a real cluster. Unknown CRD → automatic stop.
 
-## Documenti
+## Documents
 
-| File | Contenuto |
+| File | Contents |
 |---|---|
-| [docs/cli-guide.md](docs/cli-guide.md) | Guida CLI completa: sottocomandi, flag, esempi |
-| [docs/design.md](docs/design.md) | Design completo: fasi, strategie, sizing, GitOps, e2e |
-| [docs/architecture-diagrams.md](docs/architecture-diagrams.md) | Diagrammi Mermaid: pipeline, state machine, strategie |
-| [docs/validation-report.md](docs/validation-report.md) | Field test N2→N4: percorsi zonale e regionale validati |
-| [docs/e2e.md](docs/e2e.md) | Come eseguire la suite e2e |
-| [docs/gitops-e2e.md](docs/gitops-e2e.md) | GitOps Config Sync suspend: setup + procedura validata |
+| [docs/cli-guide.md](docs/cli-guide.md) | Full CLI guide: subcommands, flags, examples |
+| [docs/design.md](docs/design.md) | Complete design: phases, strategies, sizing, GitOps, e2e |
+| [docs/architecture-diagrams.md](docs/architecture-diagrams.md) | Mermaid diagrams: pipeline, state machine, strategies |
+| [docs/validation-report.md](docs/validation-report.md) | N2→N4 field test: zonal and regional paths validated |
+| [docs/e2e.md](docs/e2e.md) | How to run the e2e suite |
+| [docs/gitops-e2e.md](docs/gitops-e2e.md) | GitOps Config Sync suspend: setup + validated procedure |
 
-## Test
+## Tests
 
 ```bash
-# Unit test (tutti i package)
+# Unit tests (all packages)
 make test
 
-# E2E su GKE reale (richiede cluster)
+# E2E against a real GKE cluster (cluster required)
 make e2e
 ```
 
-Copertura e2e validata:
-- ✅ Zonal Copy-Migrate (Deployment RWO) — 5 garanzie §10.5
-- ✅ Zonal Convert in-place
+Validated e2e coverage:
+- ✅ Zonal Copy-Migrate (Deployment RWO) — the five §10.5 guarantees
+- ✅ Zonal Convert (in-place)
 - ✅ Regional Copy-Migrate → HDBHA
-- ✅ Casi rifiutati (RWX, CRD ignota, ROX, già-Hyperdisk)
+- ✅ StatefulSet ordinal Copy-Migrate
+- ✅ Rollback, health-hook-fail rollback, idempotency/resume
+- ✅ Node-pool drain endgame
+- ✅ GitOps Config Sync suspend (no drift)
+- ✅ Rejected cases (RWX, ROX, unknown CRD, already-Hyperdisk)
 
-## Contribuire
+## Contributing
 
-Vedi [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md).
