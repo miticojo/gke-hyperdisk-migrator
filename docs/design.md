@@ -1,176 +1,176 @@
-# GKE PD → Hyperdisk Migrator — Design rivisto (non distruttivo)
+# GKE PD → Hyperdisk Migrator — Revised design (non-destructive)
 
-*Documento di design per una CLI in Go che automatizza la migrazione di workload GKE da Persistent Disk (N2/N2D) a Hyperdisk (N4/N4D/N4A), partendo da un assessment basato su dati reali.*
+*Design document for a Go CLI that automates the migration of GKE workloads from Persistent Disk (N2/N2D) to Hyperdisk (N4/N4D/N4A), starting from a data-driven assessment.*
 
-Stato: bozza di architettura — Giugno 2026
-Contesto: consolida le evidenze del field test (migrazione zonale in-place + regionale snapshot/restore) e gli approfondimenti su sizing da Cloud Monitoring e VolumeAttributesClass.
+Status: architecture draft — June 2026
+Context: consolidates the field-test evidence (zonal in-place + regional snapshot/restore migration) and the deep-dives on sizing from Cloud Monitoring and VolumeAttributesClass.
 
 ---
 
-## 1. Principio guida: non distruttivo per default
+## 1. Guiding principle: non-destructive by default
 
-L'evidenza chiave che riorienta tutto il design è questa: `gcloud compute disks convert` è **permanente**. Una volta convertito un disco in-place, il Persistent Disk originale non esiste più. Per i dischi regionali, peraltro, il comando non è nemmeno supportato.
+The key piece of evidence that reorients the whole design is this: `gcloud compute disks convert` is **permanent**. Once a disk is converted in place, the original Persistent Disk no longer exists. For regional disks, moreover, the command is not even supported.
 
-Quindi, se l'obiettivo dichiarato è gestire la migrazione in modo **non distruttivo**, il modello di riferimento non può essere la conversione in-place. Deve essere quello che per i regionali era l'*unica* strada e che per i zonali è semplicemente la più sicura:
+So, if the stated goal is to manage the migration in a **non-destructive** way, the reference model cannot be in-place conversion. It must be the one that for regional disks was the *only* path, and for zonal disks is simply the safest:
 
-> **snapshot → creazione di un NUOVO disco Hyperdisk → nuovo PV/PVC → cutover del workload → validazione → (solo dopo) cleanup del sorgente**
+> **snapshot → create a NEW Hyperdisk → new PV/PVC → workload cutover → validation → (only then) cleanup of the source**
 
-In questo modello il disco sorgente **resta intatto e attaccabile** fino a validazione superata. Il rollback è banale: riattacchi il vecchio PVC. Lo chiamiamo **Copy-Migrate** ed è il default.
+In this model the source disk **stays intact and attachable** until validation passes. Rollback is trivial: re-attach the old PVC. We call it **Copy-Migrate** and it is the default.
 
-La conversione in-place resta disponibile come **fast-path opt-in** (`--strategy=convert`), per i soli dischi zonali, quando si accetta consapevolmente la permanenza in cambio di non duplicare storage e tempo. Anche in quel caso lo snapshot pre-conversione è obbligatorio e bloccante.
+In-place conversion stays available as an **opt-in fast path** (`--strategy=convert`), for zonal disks only, when you knowingly accept permanence in exchange for not duplicating storage and time. Even then the pre-conversion snapshot is mandatory and blocking.
 
-| Strategia | Default | Distruttiva? | Applicabile a | Rollback |
+| Strategy | Default | Destructive? | Applies to | Rollback |
 |---|---|---|---|---|
-| **Copy-Migrate** (snapshot → nuovo disco → nuovo PV/PVC) | ✅ sì | No (sorgente intatto) | Zonale **e** regionale, **non** operator-managed | Riattacca PVC sorgente |
-| **Convert** (in-place `disks convert`) | opt-in | Sì (permanente) | Solo zonale, **non** operator-managed | Solo da snapshot |
-| **Operator-managed** (rolling member replacement via CR) | auto se gestito da CRD nota | No (membro sorgente vivo fino a sync) | Workload gestiti da operatore noto | Rimuovi il nuovo membro / switchover indietro |
+| **Copy-Migrate** (snapshot → new disk → new PV/PVC) | ✅ yes | No (source intact) | Zonal **and** regional, **not** operator-managed | Re-attach source PVC |
+| **Convert** (in-place `disks convert`) | opt-in | Yes (permanent) | Zonal only, **not** operator-managed | From snapshot only |
+| **Operator-managed** (rolling member replacement via CR) | auto if managed by a known CRD | No (source member alive until sync) | Workloads managed by a known operator | Remove the new member / switch back |
 
-## 2. Strategie di migrazione
+## 2. Migration strategies
 
-Ci sono **tre dimensioni indipendenti**. Tenerle separate è ciò che rende il tool flessibile senza diventare pericoloso: il tool **espone** le scelte all'utente con default conservativi, non le impone.
+There are **three independent dimensions**. Keeping them separate is what makes the tool flexible without becoming dangerous: the tool **exposes** the choices to the user with conservative defaults, it does not impose them.
 
-### 2.1 Selezione della strategia per-volume
+### 2.1 Per-volume strategy selection
 
-L'assess classifica ogni volume e propone la strategia; l'utente può forzare.
+`assess` classifies each volume and proposes a strategy; the user can override.
 
-- **Zonale** → default Copy-Migrate; `convert` selezionabile come fast-path.
-- **Regionale** (`replication-type: regional-pd`) → solo Copy-Migrate verso `hyperdisk-balanced-high-availability` con `--replica-zones`. Convert non esiste per i regionali.
-- **Già Hyperdisk** → nessuna migrazione storage; eventualmente solo spostamento di node pool e re-tuning performance.
-- **Gestito da operatore/CRD** (catena `ownerReferences` che risale a una CRD) → strategia **Operator-managed** (§2.3): mai disk-surgery, si delega alla procedura nativa dell'operatore. CRD ignota → stop e revisione SME.
-- **RWX / multi-attach, dischi sotto soglia o con vincoli** → marcato per revisione manuale, mai migrato in automatico cieco.
+- **Zonal** → default Copy-Migrate; `convert` selectable as a fast path.
+- **Regional** (`replication-type: regional-pd`) → Copy-Migrate only, to `hyperdisk-balanced-high-availability` with `--replica-zones`. Convert does not exist for regional disks.
+- **Already Hyperdisk** → no storage migration; at most a node-pool move and performance re-tuning.
+- **Managed by operator/CRD** (`ownerReferences` chain climbing up to a CRD) → **Operator-managed** strategy (§2.3): never disk surgery, delegate to the operator's native procedure. Unknown CRD → stop and SME review.
+- **RWX / multi-attach, disks below threshold or with constraints** → marked for manual review, never migrated by blind automation.
 
-### 2.2 Granularità, scope e sequencing (rollout)
+### 2.2 Granularity, scope and sequencing (rollout)
 
-Questa è la dimensione del *blast radius*: cosa includi in un batch e in che ordine lo esegui. È completamente in mano all'utente.
+This is the *blast radius* dimension: what you include in a batch and in what order you run it. It is entirely in the user's hands.
 
-**Unità atomica (fissa, non configurabile): il singolo volume/PVC.** È ciò su cui operano la macchina a stati, lo snapshot e la garanzia non distruttiva. Tutto il resto è solo *come selezioni e raggruppi* questi atomi.
+**Atomic unit (fixed, not configurable): the single volume/PVC.** It is what the state machine, the snapshot and the non-destructive guarantee operate on. Everything else is just *how you select and group* these atoms.
 
-**Scope di selezione (dichiarativo, dal più fine al più grosso):**
+**Selection scope (declarative, from finest to coarsest):**
 
-| Scope | Unità selezionata | Quando |
+| Scope | Selected unit | When |
 |---|---|---|
-| **PVC singolo** | un disco | Il workload stateful più critico (DB primario): una cosa alla volta |
-| **Ordinale di StatefulSet** | una replica/PVC dentro lo STS | DB/quorum in HA: una replica per volta mantenendo il quorum |
-| **Workload** (Deployment/STS) | tutti i PVC di un'app | Unità naturale: gate di consistenza e health hook sono per-app |
-| **Namespace** | tutti i workload del ns | Confine di team/ownership; spesso = Application ArgoCD / Kustomization / RepoSync |
-| **Coorte per label/selector** | slice trasversale ai ns | Wave per rischio: `env=staging`, `tier=stateless`, `criticality=low` |
-| **Node pool (drain)** | tutti i workload sul pool N2 | Endgame infra: svuoti il pool N2 verso N4 e poi lo elimini |
-| **Cluster intero** | tutto | Mai come singola finestra: somma sequenziata dei batch sopra |
-| **Fleet / multi-cluster** | cluster-by-cluster | Cliente enterprise con N cluster |
+| **Single PVC** | one disk | The most critical stateful workload (primary DB): one thing at a time |
+| **StatefulSet ordinal** | one replica/PVC inside the STS | HA DB/quorum: one replica at a time while keeping quorum |
+| **Workload** (Deployment/STS) | all PVCs of an app | Natural unit: consistency gates and health hooks are per-app |
+| **Namespace** | all workloads in the ns | Team/ownership boundary; often = ArgoCD Application / Kustomization / RepoSync |
+| **Label/selector cohort** | a slice across namespaces | Wave by risk: `env=staging`, `tier=stateless`, `criticality=low` |
+| **Node pool (drain)** | all workloads on the N2 pool | Infra endgame: drain the N2 pool toward N4 and then delete it |
+| **Whole cluster** | everything | Never as a single window: the sequenced sum of the batches above |
+| **Fleet / multi-cluster** | cluster-by-cluster | Enterprise customer with N clusters |
 
-**Sequencing e concorrenza (ortogonali allo scope):**
+**Sequencing and concurrency (orthogonal to scope):**
 
-- **Wave per rischio** (default): dev/staging → prod non critico → prod critico; ogni wave si valida prima di aprire la successiva.
-- **Canary**: un workload a basso rischio per primo, `verify` verde, poi espandi.
-- **Drain del node pool**: cordon del pool N2 → migra i workload → drain/delete del pool. È la strategia che *chiude* la migrazione: finché esiste un N2 con dischi non migrati, non hai finito.
-- **Concorrenza**: seriale (default, blast radius minimo) o `--max-concurrent=N`, vincolata da quota (snapshot/disk create in corso), cap per-VM e tolleranza al rischio.
+- **Risk waves** (default): dev/staging → non-critical prod → critical prod; each wave validates before opening the next.
+- **Canary**: one low-risk workload first, `verify` green, then expand.
+- **Node-pool drain**: cordon the N2 pool → migrate the workloads → drain/delete the pool. It is the strategy that *closes* the migration: as long as an N2 with unmigrated disks exists, you are not done.
+- **Concurrency**: serial (default, minimal blast radius) or `--max-concurrent=N`, bounded by quota (snapshots/disk creates in flight), per-VM cap and risk tolerance.
 
-**Default conservativo del tool:** atomo = PVC, scope = namespace o label-cohort, sequencing = canary → wave per rischio, concorrenza = seriale.
+**Conservative default of the tool:** atom = PVC, scope = namespace or label cohort, sequencing = canary → risk waves, concurrency = serial.
 
-**Due invarianti che il `plan` impone a prescindere dallo scope scelto:**
+**Two invariants `plan` enforces regardless of the chosen scope:**
 
-- **Dipendenze**: workload che condividono dati o che sono tier della stessa app vanno migrati insieme o in ordine definito — il piano non li spezza tra due wave.
-- **Allineamento GitOps**: in modalità GitOps lo scope segue i confini di ownership (Application/Kustomization/RepoSync, spesso = namespace), così ogni batch è un set di PR coerente per quel proprietario.
+- **Dependencies**: workloads that share data or are tiers of the same app must be migrated together or in a defined order — the plan does not split them across two waves.
+- **GitOps alignment**: in GitOps mode the scope follows ownership boundaries (Application/Kustomization/RepoSync, often = namespace), so each batch is a coherent set of PRs for that owner.
 
-### 2.3 Risorse gestite da operatore (CRD)
+### 2.3 Operator-managed resources (CRD)
 
-È il caso più pericoloso: un operatore (CloudNativePG, Percona, Strimzi, ECK, MongoDB, Zalando, …) è **un terzo reconciler** oltre a Kubernetes e GitOps. La nostra macchina a stati basata su snapshot+disco è invisibile all'operatore finché agisce a livello Compute Engine, ma appena tocca gli oggetti Kubernetes (scale-down della StatefulSet, patch del `nodeSelector`, ricreazione del PVC) l'operatore reagisce — e non si limita a correggere il drift: può interpretare il pod mancante come un **guasto** e scatenare un failover, o ri-inizializzare il volume considerandolo perso.
+This is the most dangerous case: an operator (CloudNativePG, Percona, Strimzi, ECK, MongoDB, Zalando, …) is **a third reconciler** beyond Kubernetes and GitOps. Our snapshot+disk state machine is invisible to the operator while it acts at the Compute Engine level, but as soon as it touches the Kubernetes objects (scaling down the StatefulSet, patching the `nodeSelector`, recreating the PVC) the operator reacts — and it does not just correct the drift: it can interpret the missing pod as a **failure** and trigger a failover, or re-initialize the volume considering it lost.
 
-**Regola dura: su risorse operator-managed, Copy-Migrate e Convert (disk-surgery) non si applicano mai.** Nessun DB operator supporta il cambio di storage class in-place sul PVC esistente: la fonte di verità è il **Custom Resource**, non il PVC.
+**Hard rule: on operator-managed resources, Copy-Migrate and Convert (disk surgery) never apply.** No DB operator supports an in-place storage-class change on the existing PVC: the source of truth is the **Custom Resource**, not the PVC.
 
-**Strategia `operator-managed` — cutover via sostituzione rotante dei membri.** È non distruttiva e application-consistent per costruzione, perché la replica e la consistenza le garantisce il database stesso:
-
-```
-1. Aggiungi un NUOVO membro (replica) con storageClass Hyperdisk + VAC
-   del tier dimensionato, su node pool N4   → via edit del CR, non del PVC
-2. L'operatore replica i dati nel nuovo membro (streaming / SST / shard rebalance)
-3. Attendi "in sync" leggendo lo STATUS dell'operatore (non gli eventi K8s)
-4. Switchover / promote sul nuovo membro
-5. Rimuovi il vecchio membro su PD   → ripeti per ogni replica/ordinale
-```
-
-Il vecchio membro resta vivo finché il nuovo non è in sync → rollback banale (rimuovi il nuovo membro o switchover indietro).
-
-**Ruolo del tool: orchestratore/advisor, non chirurgo.**
-
-- **Detection (`assess`)**: risali la catena `ownerReferences` da Pod → StatefulSet → CR radice. Se la radice è una CRD, marca il workload come operator-managed e registra il GVK (es. `Cluster.postgresql.cnpg.io`, `PerconaXtraDBCluster`, `Kafka.kafka.strimzi.io`, `Elasticsearch.elasticsearch.k8s.elastic.co`).
-- **Operator registry**: tabella di operatori noti → procedura di migrazione raccomandata, campo del CR per storageClass/risorse, e condizioni di status da osservare per il "sync". Estensibile per cliente.
-- **Esecuzione (per operatori noti)**: il tool patcha il **CR** (aggiunge il membro su nuova storageClass/VAC + pool N4), osserva le **status conditions dell'operatore**, innesca lo switchover, rimuove il vecchio membro. Il sizing/VAC del resto del design alimenta la storageClass dei nuovi membri.
-- **Interazione GitOps (doppia)**: il CR è spesso in Git → la modifica passa per una **PR sul CR** → GitOps applica → l'operatore esegue. Due reconciler in catena, entrambi rispettati, zero scrittura diretta.
-- **Fallback**: se l'operatore non supporta la sostituzione online dei membri, si usa il suo **backup/restore nativo** verso un nuovo cluster su Hyperdisk, poi cutover del traffico (Service/DNS).
-- **CRD ignota → stop**: GVK non nel registry → workload marcato "operator-managed: ignoto, richiede SME review", mai toccato in automatico. Regola di sicurezza non negoziabile.
-
-## 3. Architettura a fasi
-
-Sette sottocomandi, separati per rischio. Le prime due fasi sono **read-only** e rilasciabili subito.
+**`operator-managed` strategy — cutover via rolling member replacement.** It is non-destructive and application-consistent by construction, because replication and consistency are guaranteed by the database itself:
 
 ```
-migrator assess   → inventario + classificazione + sizing performance   [READ-ONLY]
-migrator plan     → piano dichiarativo, versionabile, con tiering VAC     [READ-ONLY]
-migrator execute  → esegue il piano, un workload alla volta, idempotente  [WRITE, gated]
-migrator verify   → controllo post-stato (pod/attach/dati/health hook)    [READ-ONLY]
-migrator tune     → ritara performance via VolumeAttributesClass (day-2)  [WRITE, online]
-migrator rollback → ripristina da snapshot o riattacca sorgente           [WRITE, gated]
-migrator cleanup  → elimina sorgenti/snapshot SOLO dopo validazione       [WRITE, gated]
+1. Add a NEW member (replica) with the Hyperdisk storageClass + VAC
+   of the sized tier, on the N4 node pool   → via CR edit, not PVC
+2. The operator replicates the data into the new member (streaming / SST / shard rebalance)
+3. Wait for "in sync" by reading the operator STATUS (not the K8s events)
+4. Switchover / promote to the new member
+5. Remove the old member on PD   → repeat for each replica/ordinal
+```
+
+The old member stays alive until the new one is in sync → trivial rollback (remove the new member or switch back).
+
+**Role of the tool: orchestrator/advisor, not surgeon.**
+
+- **Detection (`assess`)**: climb the `ownerReferences` chain from Pod → StatefulSet → root CR. If the root is a CRD, mark the workload as operator-managed and record the GVK (e.g. `Cluster.postgresql.cnpg.io`, `PerconaXtraDBCluster`, `Kafka.kafka.strimzi.io`, `Elasticsearch.elasticsearch.k8s.elastic.co`).
+- **Operator registry**: a table of known operators → recommended migration procedure, the CR field for storageClass/resources, and the status conditions to observe for "sync". Extensible per customer.
+- **Execution (for known operators)**: the tool patches the **CR** (adds the member on the new storageClass/VAC + N4 pool), observes the **operator status conditions**, triggers the switchover, removes the old member. The sizing/VAC of the rest of the design feeds the storageClass of the new members.
+- **GitOps interaction (double)**: the CR is often in Git → the change goes through a **PR on the CR** → GitOps applies → the operator executes. Two reconcilers in a chain, both respected, zero direct writes.
+- **Fallback**: if the operator does not support online member replacement, use its **native backup/restore** into a new cluster on Hyperdisk, then cut over traffic (Service/DNS).
+- **Unknown CRD → stop**: GVK not in the registry → workload marked "operator-managed: unknown, requires SME review", never touched by automation. A non-negotiable safety rule.
+
+## 3. Phased architecture
+
+Seven subcommands, separated by risk. The first two phases are **read-only** and shippable right away.
+
+```
+migrator assess   → inventory + classification + performance sizing   [READ-ONLY]
+migrator plan     → declarative, versionable plan, with VAC tiering    [READ-ONLY]
+migrator execute  → runs the plan, one workload at a time, idempotent  [WRITE, gated]
+migrator verify   → post-state check (pod/attach/data/health hook)     [READ-ONLY]
+migrator tune     → re-tunes performance via VolumeAttributesClass (day-2)  [WRITE, online]
+migrator rollback → restore from snapshot or re-attach the source      [WRITE, gated]
+migrator cleanup  → delete sources/snapshots ONLY after validation     [WRITE, gated]
 ```
 
 ### 3.1 `assess` (read-only)
 
-Per ogni PVC/PV del cluster raccoglie e correla:
+For each PVC/PV in the cluster it collects and correlates:
 
 - StorageClass, provisioner, `volumeBindingMode`, access mode;
-- disco Compute Engine sottostante via `volumeHandle` (nome, tipo, zona/regione, dimensione, `replica-zones`);
-- node pool e machine family attuale (N2/N2D → da migrare; N4/N4D → già a posto);
-- appartenenza a StatefulSet / `volumeClaimTemplates`.
+- the underlying Compute Engine disk via `volumeHandle` (name, type, zone/region, size, `replica-zones`);
+- current node pool and machine family (N2/N2D → to migrate; N4/N4D → already fine);
+- membership in a StatefulSet / `volumeClaimTemplates`.
 
-E soprattutto il **sizing delle performance** (vedi §4), che produce per ogni disco una raccomandazione `iops` / `throughput` con un **livello di confidenza**.
+And above all the **performance sizing** (see §4), which produces for each disk an `iops` / `throughput` recommendation with a **confidence level**.
 
-Output: un file inventario JSON/YAML che è sia report leggibile sia input della fase `plan`. Nessuna scrittura su cluster o cloud.
+Output: a JSON/YAML inventory file that is both a readable report and the input to the `plan` phase. No writes to the cluster or cloud.
 
 ### 3.2 `plan` (read-only)
 
-Trasforma l'inventario in un **piano dichiarativo e versionabile** (vedi schema §7): per ogni workload la strategia scelta, ordine delle operazioni, mapping disco→node pool target, nomi degli snapshot, e il **tier di performance** in cui il sizing è stato quantizzato (vedi §5). Il piano è l'artefatto che una persona rivede e approva in PR prima di qualsiasi esecuzione.
+Turns the inventory into a **declarative, versionable plan** (see schema §7): for each workload the chosen strategy, the operation order, the disk→target-node-pool mapping, the snapshot names, and the **performance tier** the sizing was quantized into (see §5). The plan is the artifact a person reviews and approves in a PR before any execution.
 
-### 3.3 `execute` (write, con gate)
+### 3.3 `execute` (write, gated)
 
-Esegue il piano **un workload alla volta**, `--dry-run` di default, **idempotente e riprendibile**: ogni step verifica lo stato corrente prima di agire (snapshot già presente? disco già staccato? PVC nuovo già bound?). Implementa la macchina a stati non distruttiva descritta in §6, con gate manuali espliciti dove serve consistenza applicativa.
+Runs the plan **one workload at a time**, `--dry-run` by default, **idempotent and resumable**: every step checks the current state before acting (snapshot already present? disk already detached? new PVC already bound?). It implements the non-destructive state machine described in §6, with explicit manual gates where application consistency is needed.
 
 ### 3.4 `verify` (read-only)
 
-Pod `Running` sul node pool target, evento `SuccessfulAttachVolume`, tipo disco atteso, performance applicata, e un **health hook applicativo** pluggabile (la generalizzazione dell'heartbeat del field test: un comando/probe fornito dall'utente che ritorna 0 se i dati sono integri).
+Pod `Running` on the target node pool, `SuccessfulAttachVolume` event, expected disk type, performance applied, and a pluggable **application health hook** (the generalization of the field-test heartbeat: a command/probe provided by the user that returns 0 if the data is intact).
 
 ### 3.5 `tune` (write, online)
 
-Cambia il `volumeAttributesClassName` su un PVC già bound per ritarare IOPS/throughput **senza downtime** (ModifyVolume). Usato sia per riconciliare i dischi convertiti che escono con default, sia per il re-sizing day-2 se il Monitoring mostra drift.
+Changes the `volumeAttributesClassName` on an already-bound PVC to re-tune IOPS/throughput **without downtime** (ModifyVolume). Used both to reconcile converted disks that come out with defaults, and for day-2 re-sizing if Monitoring shows drift.
 
-### 3.6 `rollback` / `cleanup` (write, con gate)
+### 3.6 `rollback` / `cleanup` (write, gated)
 
-`rollback`: nel modello Copy-Migrate è ripuntare il workload al PVC sorgente (ancora vivo); nel modello Convert è il restore da snapshot. `cleanup`: elimina dischi sorgente e snapshot **solo** dopo che `verify` ha dato esito positivo e con conferma esplicita.
+`rollback`: in the Copy-Migrate model it is repointing the workload to the source PVC (still alive); in the Convert model it is a restore from snapshot. `cleanup`: deletes source disks and snapshots **only** after `verify` has succeeded and with explicit confirmation.
 
-## 4. Sizing delle performance da dati reali
+## 4. Performance sizing from real data
 
-Il PD classico non espone IOPS provisionati da copiare: la performance è derivata da tipo + dimensione e limitata dalla VM. Quindi l'assess incrocia:
+Classic PD does not expose provisioned IOPS to copy: performance is derived from type + size and capped by the VM. So `assess` cross-references:
 
-1. **Capacità teorica del sorgente** (tipo + size + cap della famiglia N2).
-2. **Consumo reale osservato** da Cloud Monitoring (`instance/disk/read_ops_count`, `write_ops_count`, throughput), guardando **p95/p99 e picchi** su finestra lunga (settimane) per intercettare batch, backup, picchi periodici.
+1. **Theoretical source capacity** (type + size + N2-family cap).
+2. **Real observed consumption** from Cloud Monitoring (`instance/disk/read_ops_count`, `write_ops_count`, throughput), looking at **p95/p99 and peaks** over a long window (weeks) to catch batches, backups, periodic spikes.
 
-La raccomandazione è `max(picco osservato + headroom, soglia minima)`, **clampata** da:
+The recommendation is `max(observed peak + headroom, minimum threshold)`, **clamped** by:
 
-- baseline gratuita Hyperdisk Balanced (3.000 IOPS / 140 MiB/s): sotto non ha senso;
-- massimo per volume (160.000 IOPS / 2.400 MiB/s);
-- **limite per-VM del target N4** (scala con le vCPU): si prende il minimo tra "ciò che serve" e "ciò che la VM target eroga davvero" — provisionare oltre è spreco.
+- the free Hyperdisk Balanced baseline (3,000 IOPS / 140 MiB/s): below it makes no sense;
+- the per-volume maximum (160,000 IOPS / 2,400 MiB/s);
+- the **per-VM limit of the target N4** (scales with vCPUs): take the minimum of "what is needed" and "what the target VM actually delivers" — provisioning beyond it is waste.
 
-Note: `pd-standard` è throughput-oriented (driver = MiB/s, non IOPS); se la migrazione cambia la taglia di vCPU, i cap si ricalcolano sul **target**. Se la storia metrica è corta o il pattern è molto burst-y → confidenza **bassa**, flag per revisione manuale invece di un numero secco.
+Notes: `pd-standard` is throughput-oriented (driver = MiB/s, not IOPS); if the migration changes the vCPU size, the caps are recomputed on the **target**. If the metric history is short or the pattern is very bursty → **low** confidence, flagged for manual review instead of a hard number.
 
-## 5. Applicazione performance: una SC per tipo + VolumeAttributesClass
+## 5. Applying performance: one SC per type + VolumeAttributesClass
 
-Decisione di design derivante dall'evidenza su VolumeAttributesClass (GA in Kubernetes 1.34, supportata da `pd.csi.storage.gke.io`, disponibile su GKE 1.35):
+A design decision derived from the VolumeAttributesClass evidence (GA in Kubernetes 1.34, supported by `pd.csi.storage.gke.io`, available on GKE 1.35):
 
-- **Una sola StorageClass per tipo di disco** (`hyperdisk-balanced`, `hyperdisk-balanced-high-availability`), **senza** IOPS/throughput dentro.
-- La performance vive in un piccolo insieme di **VolumeAttributesClass** che fanno da profili (tier).
-- Il PVC referenzia il profilo con `volumeAttributesClassName`.
+- **A single StorageClass per disk type** (`hyperdisk-balanced`, `hyperdisk-balanced-high-availability`), **without** IOPS/throughput inside.
+- Performance lives in a small set of **VolumeAttributesClass** profiles (tiers).
+- The PVC references the profile with `volumeAttributesClassName`.
 
-Il tool **non genera un profilo per disco**: quantizza le raccomandazioni del sizing in **5–6 tier** (es. silver/gold/platinum…) e assegna a ciascun PVC il tier giusto. Poiché la VAC è **mutabile e online**, `tune` può promuovere/declassare un volume cambiando solo il riferimento — niente ricreazione, niente downtime. È anche il modo pulito per riconciliare i dischi usciti dal `convert` con i default.
+The tool does **not** generate one profile per disk: it quantizes the sizing recommendations into **5–6 tiers** (e.g. silver/gold/platinum…) and assigns each PVC the right tier. Because the VAC is **mutable and online**, `tune` can promote/demote a volume by changing only the reference — no recreation, no downtime. It is also the clean way to reconcile disks coming out of `convert` with their defaults.
 
 ```yaml
 apiVersion: storage.k8s.io/v1beta1
@@ -182,56 +182,56 @@ parameters:
   iops: "6000"
   throughput: "345Mi"
 ---
-# il PVC sceglie tipo (SC) e performance (VAC) separatamente
+# the PVC chooses type (SC) and performance (VAC) separately
 spec:
   storageClassName: hyperdisk-balanced
   volumeAttributesClassName: gold
 ```
 
-## 6. Macchina a stati non distruttiva (Copy-Migrate)
+## 6. Non-destructive state machine (Copy-Migrate)
 
-Sequenza eseguita da `execute` per workload, con i gate evidenziati. Tutto idempotente.
+The sequence run by `execute` per workload, with the gates highlighted. Everything is idempotent.
 
 ```
-[1] PRE-CHECK        verifica piano, quota, zone target, esistenza node pool N4
-[2] APP-CONSISTENCY  ⛔ GATE: hook pre-detach (checkpoint DB / flush / quiesce)
-                     scale-down workload → attesa detach (users: [])
-[3] SNAPSHOT         crea snapshot del sorgente → attende READY → registra nome
-[4] NEW DISK         crea NUOVO Hyperdisk da snapshot
-                     (zonale: hyperdisk-balanced; regionale: -high-availability
-                      con --replica-zones), con iops/throughput del tier
-[5] NEW PV/PVC       crea PV statico + PVC che puntano al nuovo disco + VAC
-[6] CUTOVER          patch workload: nuovo claimName + nodeSelector = n4-pool
-                     rimuove guard di scheduling solo per QUESTO workload
-[7] START            scale-up → attende Running + SuccessfulAttachVolume
-[8] VERIFY           ⛔ GATE: health hook applicativo deve passare
-[9] (manuale/cleanup) il SORGENTE resta intatto → rollback = ripunta al vecchio PVC
-                     cleanup sorgente+snapshot SOLO dopo verify OK + conferma
+[1] PRE-CHECK        verify plan, quota, target zones, N4 node pool existence
+[2] APP-CONSISTENCY  ⛔ GATE: pre-detach hook (DB checkpoint / flush / quiesce)
+                     scale-down workload → wait for detach (users: [])
+[3] SNAPSHOT         create a snapshot of the source → wait READY → record name
+[4] NEW DISK         create a NEW Hyperdisk from the snapshot
+                     (zonal: hyperdisk-balanced; regional: -high-availability
+                      with --replica-zones), with the tier's iops/throughput
+[5] NEW PV/PVC       create a static PV + PVC pointing at the new disk + VAC
+[6] CUTOVER          patch workload: new claimName + nodeSelector = n4-pool
+                     remove the scheduling guard for THIS workload only
+[7] START            scale-up → wait Running + SuccessfulAttachVolume
+[8] VERIFY           ⛔ GATE: the application health hook must pass
+[9] (manual/cleanup) the SOURCE stays intact → rollback = repoint to the old PVC
+                     cleanup source+snapshot ONLY after verify OK + confirmation
 ```
 
-Punti non distruttivi: il disco sorgente non viene mai mutato; fino allo step [9] esistono *contemporaneamente* sorgente e destinazione; il rollback non dipende dallo snapshot ma dal volume originale ancora vivo.
+Non-destructive points: the source disk is never mutated; up to step [9] source and destination exist *at the same time*; rollback does not depend on the snapshot but on the still-alive original volume.
 
-Per la fast-path `convert` (solo zonale), gli step [4]–[5] sono sostituiti dalla conversione in-place sullo stesso `volumeHandle`, ma [3] snapshot resta obbligatorio e il rollback torna a dipendere dallo snapshot.
+For the `convert` fast path (zonal only), steps [4]–[5] are replaced by the in-place conversion on the same `volumeHandle`, but [3] snapshot stays mandatory and rollback goes back to depending on the snapshot.
 
-## 7. Schema del piano (artefatto versionabile)
+## 7. Plan schema (versionable artifact)
 
 ```yaml
 plan:
   cluster: gke-pd-to-hyperdisk-test
   generatedAt: 2026-06-04T10:00:00Z
   defaults:
-    strategy: copy-migrate          # non distruttivo
+    strategy: copy-migrate          # non-destructive
     targetNodePool: n4-pool
     headroomPct: 30
-  rollout:                          # §2.2 — scelto dall'utente, default conservativo
-    scope:                          # selettore: pvc|workload|namespace|label|nodepool|cluster
+  rollout:                          # §2.2 — chosen by the user, conservative default
+    scope:                          # selector: pvc|workload|namespace|label|nodepool|cluster
       type: label
       selector: "criticality=low"
     waves: [staging, prod-noncritical, prod-critical]
     sequencing: canary              # canary|risk-waves|nodepool-drain
-    maxConcurrent: 1                # seriale per default
-    drainNodePools: [n2-pool]       # endgame: svuota e poi elimina
-  performanceTiers:                  # quantizzazione del sizing → VAC
+    maxConcurrent: 1                # serial by default
+    drainNodePools: [n2-pool]       # endgame: drain and then delete
+  performanceTiers:                  # sizing quantization → VAC
     - name: silver   {iops: 3000,  throughput: 188Mi}
     - name: gold     {iops: 6000,  throughput: 345Mi}
     - name: platinum {iops: 12000, throughput: 600Mi}
@@ -249,66 +249,66 @@ plan:
       status:     planned             # planned|in-progress|migrated|verified|rolled-back|cleaned
 ```
 
-Lo stato per-item rende `execute` riprendibile: alla ripartenza legge il piano + lo stato reale del cluster/cloud e salta ciò che è già fatto.
+The per-item status makes `execute` resumable: on restart it reads the plan + the real cluster/cloud state and skips what is already done.
 
-## 8. Guardrail trasversali (riepilogo)
+## 8. Cross-cutting guardrails (summary)
 
-- **Read-only first**: `assess`/`plan`/`verify` non scrivono mai. Rilasciabili e usabili in produzione da subito.
-- **Dry-run di default** su tutto ciò che scrive; esecuzione reale solo con `--apply`.
-- **Snapshot obbligatorio e bloccante** prima di qualsiasi mutazione, in entrambe le strategie.
-- **Gate applicativi non aggirabili** per default (consistenza pre-detach, health post-attach); hook forniti dall'utente, perché il tool non può sapere come si fa il checkpoint di Postgres.
-- **Scheduling guards** (taint/nodeSelector): unconverted resta su N2, migrato va su N4, niente atterra su famiglie incompatibili durante la finestra.
-- **Idempotenza + stato persistito**: riprendibile dopo interruzione, niente azioni doppie.
-- **Un workload alla volta** (e per gli StatefulSet, un ordinale alla volta con verifica tra uno e l'altro).
-- **Inventario come fonte di verità**: colma il gap tra layer Compute (il disco diventa Hyperdisk) e layer Kubernetes (lo StorageClass non si riscrive).
-- **Cleanup separato ed esplicito**: i sorgenti si eliminano solo dopo `verify` OK.
+- **Read-only first**: `assess`/`plan`/`verify` never write. Shippable and usable in production right away.
+- **Dry-run by default** on everything that writes; real execution only with `--apply`.
+- **Mandatory, blocking snapshot** before any mutation, in both strategies.
+- **Non-bypassable application gates** by default (pre-detach consistency, post-attach health); hooks provided by the user, because the tool cannot know how to checkpoint Postgres.
+- **Scheduling guards** (taint/nodeSelector): unconverted stays on N2, migrated goes to N4, nothing lands on incompatible families during the window.
+- **Idempotency + persisted state**: resumable after interruption, no double actions.
+- **One workload at a time** (and for StatefulSets, one ordinal at a time with verification between each).
+- **Inventory as source of truth**: bridges the gap between the Compute layer (the disk becomes Hyperdisk) and the Kubernetes layer (the StorageClass is not rewritten).
+- **Separate, explicit cleanup**: sources are deleted only after `verify` OK.
 
 ## 9. GitOps mode (Config Sync, Flux, ArgoCD)
 
-In un cliente GitOps la **fonte di verità è Git** e il controller riconcilia in continuo: un `kubectl scale`/`patch` diretto viene visto come *drift* e annullato. Il caso che rompe il flusso: il tool scala a 0 per far staccare il disco → il reconciler riporta `replicas` al valore in Git → il pod riparte → il disco non si stacca mai → snapshot/convert bloccati. Il tool **non deve mai scrivere sul cluster live**.
+At a GitOps customer the **source of truth is Git** and the controller reconciles continuously: a direct `kubectl scale`/`patch` is seen as *drift* and undone. The case that breaks the flow: the tool scales to 0 to detach the disk → the reconciler restores `replicas` to the value in Git → the pod restarts → the disk never detaches → snapshot/convert blocked. The tool **must never write to the live cluster**.
 
-### 9.1 Principio: separare le operazioni per proprietario
+### 9.1 Principle: separate operations by owner
 
-- **Layer Compute Engine** (snapshot, creazione nuovo Hyperdisk, convert, set IOPS/throughput): **non è in Git**. Il tool le esegue **sempre direttamente**.
-- **Layer Kubernetes** (`replicas`, `nodeSelector`, `claimName`, PV/PVC, StorageClass, VolumeAttributesClass): **è in Git**. Il tool ci arriva via Git o sospendendo la riconciliazione, mai con scrittura diretta.
+- **Compute Engine layer** (snapshot, new Hyperdisk creation, convert, set IOPS/throughput): **not in Git**. The tool always runs these **directly**.
+- **Kubernetes layer** (`replicas`, `nodeSelector`, `claimName`, PV/PVC, StorageClass, VolumeAttributesClass): **in Git**. The tool reaches it via Git or by suspending reconciliation, never with a direct write.
 
-### 9.2 Due modalità di coordinamento
+### 9.2 Two coordination modes
 
-**`--gitops=suspend` (finestra orchestrata).** Sospende la riconciliazione del workload, esegue i passi imperativi + cloud, **committa lo stato finale in Git**, riprende. Più semplice, ma per la durata della finestra cluster ≠ Git: il tool deve ri-convergere pulito alla fine.
+**`--gitops=suspend` (orchestrated window).** Suspends the workload's reconciliation, runs the imperative + cloud steps, **commits the final state to Git**, resumes. Simpler, but for the duration of the window cluster ≠ Git: the tool must re-converge cleanly at the end.
 
-**`--gitops=pr` (Git-native, raccomandata per i critici).** Le modifiche K8s sono **commit/PR**; il reconciler le applica; il tool fa solo le operazioni cloud e orchestra i tempi osservando la riconciliazione. I gate diventano "PR mergiata & riconciliata". Sequenza tipica:
+**`--gitops=pr` (Git-native, recommended for critical workloads).** The K8s changes are **commits/PRs**; the reconciler applies them; the tool only does the cloud operations and orchestrates the timing by watching reconciliation. The gates become "PR merged & reconciled". Typical sequence:
 
 ```
-PR-1: scale-to-0 in Git  → attendi reconcile → attendi detach (users: [])
-[cloud] snapshot + crea nuovo Hyperdisk da snapshot        (fuori da Git)
-PR-2: PV statico + nuovo PVC + VAC, ripunta claimName,
-      nodeSelector=n4-pool, scale-to-1  → attendi reconcile + attach
-[verify] health hook → (rollback = revert del commit)
+PR-1: scale-to-0 in Git  → wait reconcile → wait detach (users: [])
+[cloud] snapshot + create new Hyperdisk from snapshot        (outside Git)
+PR-2: static PV + new PVC + VAC, repoint claimName,
+      nodeSelector=n4-pool, scale-to-1  → wait reconcile + attach
+[verify] health hook → (rollback = revert the commit)
 ```
 
-### 9.3 Matrice di detection e sospensione
+### 9.3 Detection and suspension matrix
 
-| Controller | Detection (label/annotation) | Sospensione / ignore-drift |
+| Controller | Detection (label/annotation) | Suspension / ignore-drift |
 |---|---|---|
-| **ArgoCD** | `app.kubernetes.io/instance`, Application owner | disattiva `automated.selfHeal` o sync manuale; per singoli campi `ignoreDifferences` **+** `RespectIgnoreDifferences=true` nei `syncOptions` |
-| **Flux** | `kustomize.toolkit.fluxcd.io/name`, `/namespace` | `flux suspend kustomization\|helmrelease`, o annotazione `kustomize.toolkit.fluxcd.io/reconcile: disabled`; `flux resume` alla fine |
-| **Config Sync** | `configsync.gke.io/resource-id`, `app.kubernetes.io/managed-by: configmanagement.gke.io` | annotazione object-level `configmanagement.gke.io/managed: disabled` (dopo un primo sync pulito), o pausa di `RootSync`/`RepoSync` |
+| **ArgoCD** | `app.kubernetes.io/instance`, Application owner | disable `automated.selfHeal` or sync manually; for single fields `ignoreDifferences` **+** `RespectIgnoreDifferences=true` in `syncOptions` |
+| **Flux** | `kustomize.toolkit.fluxcd.io/name`, `/namespace` | `flux suspend kustomization\|helmrelease`, or the annotation `kustomize.toolkit.fluxcd.io/reconcile: disabled`; `flux resume` at the end |
+| **Config Sync** | `configsync.gke.io/resource-id`, `app.kubernetes.io/managed-by: configmanagement.gke.io` | object-level annotation `configmanagement.gke.io/managed: disabled` (after a first clean sync), or pause `RootSync`/`RepoSync` |
 
-> Nota `RespectIgnoreDifferences`: senza di esso, `ignoreDifferences` in ArgoCD vale solo per la UI e **non** per il sync — il self-heal continuerebbe a sovrascrivere `replicas`/`nodeSelector`.
+> Note on `RespectIgnoreDifferences`: without it, `ignoreDifferences` in ArgoCD only applies to the UI and **not** to the sync — self-heal would keep overwriting `replicas`/`nodeSelector`.
 
-### 9.4 Impatti sulle fasi
+### 9.4 Phase impacts
 
-- **`assess`** rileva il controller e **chi possiede ogni workload** (senza owner non sa dove committare); l'owner finisce nell'inventario.
-- **`plan`** emette **due artefatti**: piano di operazioni cloud + set di patch Git (i diff da aprire come PR), reviewabili nello stesso flusso GitOps del cliente.
-- **`execute`** gira in `suspend` o `pr`; in `pr` mode apre le PR e si ferma in attesa di merge+reconcile tra le fasi.
-- **`rollback`** = revert del commit/PR; il modello non distruttivo paga perché il disco sorgente è ancora vivo.
+- **`assess`** detects the controller and **who owns each workload** (without an owner it does not know where to commit); the owner ends up in the inventory.
+- **`plan`** emits **two artifacts**: a cloud-operations plan + a set of Git patches (the diffs to open as PRs), reviewable in the customer's same GitOps flow.
+- **`execute`** runs in `suspend` or `pr`; in `pr` mode it opens the PRs and waits for merge+reconcile between phases.
+- **`rollback`** = revert the commit/PR; the non-destructive model pays off because the source disk is still alive.
 
-### 9.5 Avvertenze specifiche
+### 9.5 Specific caveats
 
-- **StatefulSet**: `volumeClaimTemplates` immutabili → il cambio storage passa per Git e spesso impone di ricreare lo STS (o `orphan` + ricrea), ordinale-per-ordinale via PR con verifica tra uno e l'altro.
-- **Ordine in suspend-mode**: la sospensione/commit dello `scale-to-0` deve precedere il tentativo di detach, altrimenti il self-heal combatte col tool e il disco non si stacca. È il gotcha numero uno.
+- **StatefulSet**: `volumeClaimTemplates` are immutable → the storage change goes through Git and often forces recreating the STS (or `orphan` + recreate), ordinal-by-ordinal via PR with verification between each.
+- **Order in suspend mode**: suspending/committing the `scale-to-0` must precede the detach attempt, otherwise self-heal fights the tool and the disk never detaches. It is gotcha number one.
 
-### 9.6 Schema del piano esteso (GitOps)
+### 9.6 Extended plan schema (GitOps)
 
 ```yaml
 items:
@@ -320,7 +320,7 @@ items:
       mode: pr                       # pr|suspend
       repo: git@github.com:org/cluster-config.git
       path: apps/pv-writer/
-      patches:                       # diff K8s da committare, in ordine
+      patches:                       # K8s diffs to commit, in order
         - id: pr-1-scale-down
           change: {replicas: 0}
         - id: pr-2-cutover
@@ -329,92 +329,92 @@ items:
       reconcileTimeoutSec: 600
 ```
 
-## 10. Test end-to-end (copertura completa)
+## 10. End-to-end tests (full coverage)
 
-Obiettivo: coprire **ogni step** della macchina a stati e **ogni configurazione** possibile, con verifica esplicita delle garanzie di non distruttività e di integrità dati. La piramide è a tre livelli; gli e2e veri girano su **GKE reale** (PD CSI, Hyperdisk e `disks convert` non sono mockabili in modo fedele) in un progetto di test usa-e-getta con teardown garantito.
+Goal: cover **every step** of the state machine and **every possible configuration**, with explicit verification of the non-destructiveness and data-integrity guarantees. The pyramid has three levels; the real e2e tests run on **real GKE** (PD CSI, Hyperdisk and `disks convert` are not faithfully mockable) in a throwaway test project with guaranteed teardown.
 
-### 10.1 Livelli di test
+### 10.1 Test levels
 
-- **Unit** (logica pura, niente cloud): matematica del sizing (capacità teorica, p95/p99, headroom, clamping su baseline/max-volume/cap per-VM), quantizzazione in tier VAC, classificazione zonale/regionale, parsing inventario, generazione del piano e dei diff Git, idempotenza della macchina a stati (decisione "skip vs act" data uno stato).
-- **Integration** (mock/fake): client GCP fakeati e Kubernetes via `envtest` (apiserver+etcd senza nodi) per PVC/PV/SC/VAC, patch, watch eventi; mock dei controller GitOps per validare la generazione di PR/suspend.
-- **E2E** (GKE reale): l'intero flusso, con i due node pool N2/N4, su cluster effimero.
+- **Unit** (pure logic, no cloud): sizing math (theoretical capacity, p95/p99, headroom, clamping on baseline/max-volume/per-VM cap), VAC tier quantization, zonal/regional classification, inventory parsing, plan and Git-diff generation, state-machine idempotency (the "skip vs act" decision given a state).
+- **Integration** (mock/fake): faked GCP clients and Kubernetes via `envtest` (apiserver+etcd without nodes) for PVC/PV/SC/VAC, patches, event watches; mocked GitOps controllers to validate PR/suspend generation.
+- **E2E** (real GKE): the whole flow, with the two N2/N4 node pools, on an ephemeral cluster.
 
-### 10.2 Copertura per step (macchina a stati)
+### 10.2 Coverage by step (state machine)
 
-| Step | Caso felice | Casi di errore / negativi da coprire |
+| Step | Happy path | Error / negative cases to cover |
 |---|---|---|
-| `assess` | inventario corretto, classificazione e sizing | nessun dato Monitoring → confidenza *low*; PVC orfano; StorageClass che rigenererebbe PD; disco già Hyperdisk |
-| `plan` | piano + diff Git coerenti | tier non rappresentabile; zona target senza node pool; quota insufficiente rilevata |
-| pre-check | quota/zone/node pool OK | node pool N4 assente; zona del disco ≠ zona pool; permessi IAM mancanti |
-| app-consistency gate | hook ritorna 0, scale-down, detach | hook fallisce → **stop, niente mutazione**; detach timeout (`users` non si svuota) |
-| snapshot | snapshot READY, nome registrato | snapshot fallito → abort prima di toccare il disco; snapshot già esistente → idempotente |
-| new disk | Hyperdisk creato con iops/throughput del tier | dimensione minima (`pd-standard` 200Gi); regionale con `--replica-zones`; iops oltre cap per-VM → clamp |
-| new PV/PVC | bound al nuovo disco + VAC | `volumeHandle` errato; binding non riuscito; VAC inesistente |
-| cutover | patch claimName/nodeSelector, guard rimossa | guard non rimossa → pod Pending; in GitOps senza PR mergiata → nessun effetto |
-| start | Running + `SuccessfulAttachVolume` | attach fallito su N4; pod CrashLoop; zona errata |
-| verify | health hook passa, tipo disco atteso | hook fallisce → trigger rollback; performance non applicata |
-| `tune` | cambio VAC online, ModifyVolume OK | downgrade/upgrade; driver non supporta ModifyVolume; valore oltre cap |
-| `rollback` | ripunta a PVC sorgente / restore snapshot | sorgente già eliminato (deve fallire se cleanup precoce); revert PR |
-| `cleanup` | elimina sorgente+snapshot dopo verify | blocca se `verify` non OK; conferma esplicita richiesta |
+| `assess` | correct inventory, classification and sizing | no Monitoring data → *low* confidence; orphan PVC; StorageClass that would regenerate PD; disk already Hyperdisk |
+| `plan` | coherent plan + Git diffs | tier not representable; target zone without node pool; insufficient quota detected |
+| pre-check | quota/zones/node pool OK | N4 node pool absent; disk zone ≠ pool zone; missing IAM permissions |
+| app-consistency gate | hook returns 0, scale-down, detach | hook fails → **stop, no mutation**; detach timeout (`users` does not empty) |
+| snapshot | snapshot READY, name recorded | snapshot failed → abort before touching the disk; snapshot already exists → idempotent |
+| new disk | Hyperdisk created with tier iops/throughput | minimum size (`pd-standard` 200Gi); regional with `--replica-zones`; iops beyond per-VM cap → clamp |
+| new PV/PVC | bound to the new disk + VAC | wrong `volumeHandle`; binding failed; VAC missing |
+| cutover | patch claimName/nodeSelector, guard removed | guard not removed → pod Pending; in GitOps without a merged PR → no effect |
+| start | Running + `SuccessfulAttachVolume` | attach failed on N4; pod CrashLoop; wrong zone |
+| verify | health hook passes, expected disk type | hook fails → trigger rollback; performance not applied |
+| `tune` | online VAC change, ModifyVolume OK | downgrade/upgrade; driver does not support ModifyVolume; value beyond cap |
+| `rollback` | repoint to source PVC / restore snapshot | source already deleted (must fail if early cleanup); revert PR |
+| `cleanup` | delete source+snapshot after verify | block if `verify` not OK; explicit confirmation required |
 
-### 10.3 Matrice di configurazione (combinatoria)
+### 10.3 Configuration matrix (combinatorial)
 
-Ogni riga va testata e2e almeno una volta; le combinazioni ad alto rischio in CI per-release.
+Each row must be tested e2e at least once; the high-risk combinations in CI per release.
 
-- **Scope disco**: zonale × regionale
-- **Tipo sorgente**: `pd-balanced`, `pd-ssd`, `pd-standard`
-- **Strategia**: `copy-migrate` (default) × `convert` (solo zonale)
-- **Target**: `hyperdisk-balanced` (zonale) × `hyperdisk-balanced-high-availability` (regionale, replica-zones)
-- **Workload**: Deployment RWO 1 replica × StatefulSet multi-ordinale × **operator-managed** (CRD nota, es. CloudNativePG)
-- **Performance**: tier VAC esplicito × default post-convert × `tune` day-2
-- **Sizing confidence**: high (auto) × low (flag manuale)
-- **GitOps**: none × ArgoCD × Flux × Config Sync, ciascuno in `suspend` × `pr`
-- **Esecuzione**: `--dry-run` × `--apply` × **ripresa dopo interruzione** a ogni step
-- **Scope & sequencing** (§2.2): PVC singolo × workload × namespace × label-cohort × **node-pool drain**; canary × wave per rischio; concorrenza seriale × `--max-concurrent=N`
+- **Disk scope**: zonal × regional
+- **Source type**: `pd-balanced`, `pd-ssd`, `pd-standard`
+- **Strategy**: `copy-migrate` (default) × `convert` (zonal only)
+- **Target**: `hyperdisk-balanced` (zonal) × `hyperdisk-balanced-high-availability` (regional, replica-zones)
+- **Workload**: Deployment RWO 1 replica × multi-ordinal StatefulSet × **operator-managed** (known CRD, e.g. CloudNativePG)
+- **Performance**: explicit VAC tier × post-convert default × day-2 `tune`
+- **Sizing confidence**: high (auto) × low (manual flag)
+- **GitOps**: none × ArgoCD × Flux × Config Sync, each in `suspend` × `pr`
+- **Execution**: `--dry-run` × `--apply` × **resume after interruption** at every step
+- **Scope & sequencing** (§2.2): single PVC × workload × namespace × label cohort × **node-pool drain**; canary × risk waves; serial concurrency × `--max-concurrent=N`
 
-Casi esplicitamente **non supportati** da verificare che vengano *rifiutati con chiarezza*: regionale + `convert`; RWX/multi-attach; convert su disco ancora attaccato; **disk-surgery su risorsa operator-managed**; **CRD ignota** (operatore non nel registry) → stop con messaggio SME-review.
+Cases explicitly **not supported** to verify they are *cleanly rejected*: regional + `convert`; RWX/multi-attach; convert on a still-attached disk; **disk surgery on an operator-managed resource**; **unknown CRD** (operator not in the registry) → stop with an SME-review message.
 
-### 10.4 Test di iniezione guasti (resilienza & idempotenza)
+### 10.4 Fault-injection tests (resilience & idempotency)
 
-- **Kill del tool a ogni step** → riavvio: deve riprendere senza azioni doppie (nessun secondo snapshot, nessun disco duplicato) e senza corrompere lo stato.
-- **Timeout di detach** (workload che non scende) → niente conversione, errore chiaro, sorgente intatto.
-- **Fallimento conversione/creazione disco** → rollback automatico allo stato pre-mutazione.
-- **Conflitto self-heal GitOps**: con reconciler attivo e senza suspend/PR, il tool deve **rilevare il drift e fermarsi**, non entrare in loop.
-- **Fallimento health hook post-attach** → rollback al PVC sorgente (Copy-Migrate) o a snapshot (Convert).
+- **Kill the tool at every step** → restart: it must resume without double actions (no second snapshot, no duplicate disk) and without corrupting the state.
+- **Detach timeout** (workload that does not go down) → no conversion, clear error, source intact.
+- **Conversion/disk-creation failure** → automatic rollback to the pre-mutation state.
+- **GitOps self-heal conflict**: with the reconciler active and without suspend/PR, the tool must **detect the drift and stop**, not loop.
+- **Post-attach health-hook failure** → rollback to the source PVC (Copy-Migrate) or to the snapshot (Convert).
 
-### 10.5 Garanzie da asserire esplicitamente
+### 10.5 Guarantees to assert explicitly
 
-- **Non distruttività**: in Copy-Migrate, per tutta la durata fino a `cleanup`, il disco sorgente **esiste ed è riattaccabile** (assert su Compute Engine).
-- **Integrità dati**: il file di test (heartbeat generalizzato) contiene **righe pre- e post-migrazione** nello stesso volume; checksum del dataset identico prima/dopo.
-- **Idempotenza**: due esecuzioni consecutive del piano producono lo stesso stato finale (seconda è no-op).
-- **Performance applicata**: il disco target espone gli `provisionedIops`/`provisionedThroughput` del tier; dopo `tune`, i valori aggiornati online senza riavvio del pod.
-- **GitOps convergenza**: a fine migrazione cluster == Git (nessun drift residuo); il revert del commit ripristina lo stato precedente.
-- **Rollout corretto** (§2.2): le dipendenze non vengono spezzate tra wave; dopo un `nodepool-drain` il pool N2 risulta **vuoto e eliminabile**; `--max-concurrent` non supera mai N migrazioni attive in parallelo.
-- **Operator-managed** (§2.3): il tool **non tocca mai** PVC/StatefulSet direttamente su risorse gestite da CRD (assert: nessuna patch a oggetti con `ownerReference` a una CRD); pilota solo il CR; durante il cutover il membro sorgente resta in sync prima dello switchover; **CRD ignota → esecuzione rifiutata** senza alcuna mutazione.
+- **Non-destructiveness**: in Copy-Migrate, for the whole duration up to `cleanup`, the source disk **exists and is re-attachable** (assert against Compute Engine).
+- **Data integrity**: the test file (generalized heartbeat) contains **pre- and post-migration lines** in the same volume; identical dataset checksum before/after.
+- **Idempotency**: two consecutive runs of the plan produce the same final state (the second is a no-op).
+- **Performance applied**: the target disk exposes the tier's `provisionedIops`/`provisionedThroughput`; after `tune`, the values update online without restarting the pod.
+- **GitOps convergence**: at the end of the migration cluster == Git (no residual drift); reverting the commit restores the previous state.
+- **Correct rollout** (§2.2): dependencies are not split across waves; after a `nodepool-drain` the N2 pool is **empty and deletable**; `--max-concurrent` never exceeds N active parallel migrations.
+- **Operator-managed** (§2.3): the tool **never touches** PVC/StatefulSet directly on CRD-managed resources (assert: no patch to objects with an `ownerReference` to a CRD); it only drives the CR; during cutover the source member stays in sync before the switchover; **unknown CRD → execution refused** with no mutation.
 
-### 10.6 Harness e criteri di uscita
+### 10.6 Harness and exit criteria
 
-- Cluster e2e provisionati on-demand (Terraform/`gcloud`) in progetto isolato, **teardown garantito** anche su fallimento (trap/defer), budget/quota dedicati.
-- Dati sintetici riproducibili; finestra Monitoring simulata per i test di sizing (o backfill controllato).
-- **Exit gate della release**: 100% degli step in §10.2 verdi sulla matrice core (zonale+regionale, copy-migrate, none+un controller GitOps), tutti i casi "non supportati" rifiutati correttamente, e i cinque assert di §10.5 superati.
+- E2E clusters provisioned on-demand (Terraform/`gcloud`) in an isolated project, **guaranteed teardown** even on failure (trap/defer), dedicated budget/quota.
+- Reproducible synthetic data; simulated Monitoring window for the sizing tests (or controlled backfill).
+- **Release exit gate**: 100% of the §10.2 steps green on the core matrix (zonal+regional, copy-migrate, none+one GitOps controller), all "not supported" cases correctly rejected, and the five §10.5 asserts passing.
 
-## 11. Stack tecnico (Go)
+## 11. Technical stack (Go)
 
-- **CLI**: `spf13/cobra` + `viper` per config/flag.
-- **GCP**: `cloud.google.com/go/compute/apiv1` (dischi, snapshot, node pool), `cloud.google.com/go/container` (GKE), `cloud.google.com/go/monitoring` (sizing).
-- **Kubernetes**: `k8s.io/client-go` (PVC/PV/StorageClass/VolumeAttributesClass, patch deployment, watch eventi attach).
-- **Stato/piano**: file YAML versionabile (no DB); opzionale lock su GCS per esecuzioni concorrenti.
-- Distribuzione: singolo binario statico.
+- **CLI**: `spf13/cobra` + `viper` for config/flags.
+- **GCP**: `cloud.google.com/go/compute/apiv1` (disks, snapshots, node pools), `cloud.google.com/go/container` (GKE), `cloud.google.com/go/monitoring` (sizing).
+- **Kubernetes**: `k8s.io/client-go` (PVC/PV/StorageClass/VolumeAttributesClass, deployment patches, attach-event watches).
+- **State/plan**: versionable YAML file (no DB); optional GCS lock for concurrent runs.
+- Distribution: a single static binary.
 
-## 12. Roadmap consigliata
+## 12. Recommended roadmap
 
-1. **MVP read-only**: `assess` + `plan`, incluso il sizing da Monitoring, la classificazione zonale/regionale e la detection GitOps. Valore immediato, rischio zero, sbloccabile in produzione subito.
-2. **`execute` Copy-Migrate** (default non distruttivo) con dry-run, snapshot, gate e idempotenza, prima per volumi zonali singoli (Deployment RWO), modalità non-GitOps.
-3. **`verify` + `tune`** (VolumeAttributesClass) e supporto regionale (HA).
-4. **GitOps mode** (`suspend` poi `pr`) per i tre controller, e gestione StatefulSet ordinale-per-ordinale.
-5. **Strategia `operator-managed`** (§2.3): detection via `ownerReferences`, operator registry, cutover via CR per il primo operatore noto (es. CloudNativePG), e rifiuto pulito delle CRD ignote.
-6. **`rollback`/`cleanup`** completi e suite e2e sulla matrice core (§10).
+1. **Read-only MVP**: `assess` + `plan`, including sizing from Monitoring, zonal/regional classification and GitOps detection. Immediate value, zero risk, shippable to production right away.
+2. **`execute` Copy-Migrate** (the non-destructive default) with dry-run, snapshot, gates and idempotency, first for single zonal volumes (Deployment RWO), non-GitOps mode.
+3. **`verify` + `tune`** (VolumeAttributesClass) and regional support (HA).
+4. **GitOps mode** (`suspend` then `pr`) for the three controllers, and StatefulSet handling ordinal-by-ordinal.
+5. **`operator-managed` strategy** (§2.3): detection via `ownerReferences`, operator registry, cutover via CR for the first known operator (e.g. CloudNativePG), and clean rejection of unknown CRDs.
+6. **`rollback`/`cleanup`** complete and the e2e suite on the core matrix (§10).
 
 ---
 
-*Tutta la logica di scrittura va validata in cluster non di produzione prima di girarla su dati critici. Il default del tool è e resta non distruttivo: il sorgente sopravvive fino a validazione superata.*
+*All write logic must be validated in a non-production cluster before running it on critical data. The tool's default is and stays non-destructive: the source survives until validation passes.*
