@@ -43,9 +43,21 @@ func LoadConfigFromEnv() (*Config, error) {
 	return cfg, nil
 }
 
-// NewK8sClient builds a k8s client from the config's kube context.
+// KubeContextName returns the explicit kube context to use, auto-deriving the
+// GKE context name from project/location/cluster when not set explicitly. This
+// avoids any reliance on the current-context in ~/.kube/config, which can
+// change mid-run if another terminal switches contexts.
+func (c *Config) KubeContextName() string {
+	if c.KubeContext != "" {
+		return c.KubeContext
+	}
+	// GKE context name convention: gke_<project>_<location>_<cluster>
+	return fmt.Sprintf("gke_%s_%s_%s", c.Project, c.Location, c.Cluster)
+}
+
+// NewK8sClient builds a k8s client pinned to the explicit kube context.
 func (c *Config) NewK8sClient(ctx context.Context) (*k8s.Client, error) {
-	return k8s.NewFromKubeconfig(c.KubeContext)
+	return k8s.NewFromKubeconfig(c.KubeContextName())
 }
 
 // Validate checks that required fields are set.

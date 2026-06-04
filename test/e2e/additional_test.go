@@ -623,12 +623,24 @@ func mustWaitRunning(ctx context.Context, t *testing.T, kc *k8sclient.Client, ns
 
 func kubectlExecDeploy(t *testing.T, ns, dName string, args ...string) string {
 	t.Helper()
-	full := append([]string{"exec", "-n", ns, "deploy/" + dName, "--"}, args...)
+	full := append([]string{"--context=" + kubeCtxFromEnv(), "exec", "-n", ns, "deploy/" + dName, "--"}, args...)
 	out, err := execCmd("kubectl", full...)
 	if err != nil {
 		t.Fatalf("kubectl exec deploy/%s %v: %v: %s", dName, args, err, out)
 	}
 	return out
+}
+
+// kubeCtxFromEnv returns the explicit GKE context name from env, derived from
+// MIGRATOR_E2E_* vars so kubectl calls never depend on current-context in
+// ~/.kube/config.
+func kubeCtxFromEnv() string {
+	if ctx := os.Getenv("MIGRATOR_E2E_KUBE_CONTEXT"); ctx != "" {
+		return ctx
+	}
+	return "gke_" + os.Getenv("MIGRATOR_E2E_PROJECT") + "_" +
+		os.Getenv("MIGRATOR_E2E_LOCATION") + "_" +
+		os.Getenv("MIGRATOR_E2E_CLUSTER")
 }
 
 func execCmd(name string, args ...string) (string, error) {

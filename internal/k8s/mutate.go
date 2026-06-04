@@ -159,6 +159,41 @@ func (c *Client) DeletePVC(ctx context.Context, namespace, name string) error {
 	return nil
 }
 
+// WaitPVCGone blocks until the PVC with the given name no longer exists in the
+// namespace. Required after DeletePVC for StatefulSet cutover: the
+// pvc-protection finalizer keeps the object in Terminating state briefly, and
+// CreatePVC (idempotent) would silently no-op on the still-present object,
+// leaving the old PVC instead of the new static one.
+func (c *Client) WaitPVCGone(ctx context.Context, namespace, name string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		_, err := c.GetPVC(ctx, namespace, name)
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timeout waiting for pvc %s/%s to be fully deleted", namespace, name)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// PatchStatefulSetNodeSelector patches a StatefulSet's pod-template nodeSelector
+// to pin scheduling to the given GKE node pool. Used during cutover so the STS
+// pod restarts on the target N4 pool after the PVC swap.
+func (c *Client) PatchStatefulSetNodeSelector(ctx context.Context, namespace, name, nodePool string) error {
+	patch := []byte(`{"spec":{"template":{"spec":{"nodeSelector":{"cloud.google.com/gke-nodepool":"` + nodePool + `"}}}}}`)
+	_, err := c.Typed.AppsV1().StatefulSets(namespace).Patch(ctx, name, types.StrategicMergePatchType, patch, metav1.PatchOptions{})
+	if err != nil {
+		return fmt.Errorf("patch statefulset %s/%s nodeSelector: %w", namespace, name, err)
+	}
+	return nil
+}
+
 // RetainPV patches a PersistentVolume's reclaim policy to Retain so deleting its
 // bound PVC does not delete the backing Compute disk. Used before deleting a
 // StatefulSet-managed source PVC to preserve the non-destructive guarantee.

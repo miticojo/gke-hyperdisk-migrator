@@ -304,11 +304,18 @@ func waitRunning(ctx context.Context, t *testing.T, kc *k8s.Client, ns, claim, p
 	}
 }
 
-// kubectlExec reads data from the running pod via kubectl exec (the kube context
-// is already configured for the cluster).
+// kubectlExec reads data from the running pod via kubectl exec. The context is
+// passed explicitly to avoid ambient ~/.kube/config current-context drift.
 func kubectlExec(t *testing.T, ns string, args ...string) string {
 	t.Helper()
-	full := append([]string{"exec", "-n", ns, "deploy/" + deployName, "--"}, args...)
+	ctx := os.Getenv("MIGRATOR_E2E_KUBE_CONTEXT")
+	if ctx == "" {
+		proj := os.Getenv("MIGRATOR_E2E_PROJECT")
+		loc := os.Getenv("MIGRATOR_E2E_LOCATION")
+		cluster := os.Getenv("MIGRATOR_E2E_CLUSTER")
+		ctx = "gke_" + proj + "_" + loc + "_" + cluster
+	}
+	full := append([]string{"--context=" + ctx, "exec", "-n", ns, "deploy/" + deployName, "--"}, args...)
 	out, err := exec.Command("kubectl", full...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("kubectl exec %v: %v: %s", args, err, string(out))

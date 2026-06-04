@@ -135,7 +135,10 @@ func (e *Executor) gateAndDetach(ctx context.Context, item *plan.Item) error {
 }
 
 // createSnapshot takes a snapshot of the source disk if one does not already
-// exist (idempotent).
+// exist (idempotent). It polls the Compute Engine disk.users until the disk is
+// fully detached before snapshotting — Kubernetes pod termination does not
+// guarantee immediate GCE-level detach, and snapshotting an attaching/detaching
+// disk fails with INVALID_USAGE (docs/validation-report §7.2).
 func (e *Executor) createSnapshot(ctx context.Context, item *plan.Item) error {
 	exists, err := e.compute.SnapshotExists(ctx, item.SnapshotName)
 	if err != nil {
@@ -145,10 +148,44 @@ func (e *Executor) createSnapshot(ctx context.Context, item *plan.Item) error {
 		return nil
 	}
 
+	if err := e.waitDiskDetached(ctx, item, 3*time.Minute); err != nil {
+		return fmt.Errorf("wait disk detached before snapshot: %w", err)
+	}
+
 	if item.SourceDisk.Scope == "regional" {
 		return e.compute.SnapshotRegionalDisk(ctx, item.SourceDisk.Region, item.SourceDisk.Name, item.SnapshotName)
 	}
 	return e.compute.SnapshotZonalDisk(ctx, item.SourceDisk.Zone, item.SourceDisk.Name, item.SnapshotName)
+}
+
+// waitDiskDetached polls the Compute Engine disk until disk.users is empty,
+// meaning the OS-level detach is complete and the disk is safe to snapshot or
+// convert (docs/validation-report §7.2).
+func (e *Executor) waitDiskDetached(ctx context.Context, item *plan.Item, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		var di gcp.DiskInfo
+		var err error
+		if item.SourceDisk.Scope == "regional" {
+			di, err = e.compute.GetRegionalDisk(ctx, item.SourceDisk.Region, item.SourceDisk.Name)
+		} else {
+			di, err = e.compute.GetZonalDisk(ctx, item.SourceDisk.Zone, item.SourceDisk.Name)
+		}
+		if err != nil {
+			return fmt.Errorf("get disk status: %w", err)
+		}
+		if di.Detached() {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("timeout: disk %s still attached to %v", item.SourceDisk.Name, di.Users)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Second):
+		}
+	}
 }
 
 // createNewDisk creates a Hyperdisk from the snapshot if it does not already
@@ -246,9 +283,27 @@ func (e *Executor) cutoverStatefulSet(ctx context.Context, item *plan.Item) erro
 	if err := e.k8s.DeletePVC(ctx, item.Namespace, item.PVC); err != nil {
 		return fmt.Errorf("delete statefulset pvc %s: %w", item.PVC, err)
 	}
+	// Wait for the pvc-protection finalizer to clear before recreating with the
+	// same name. Without this, CreatePVC silently no-ops on the Terminating
+	// object and the old (now unbound) PVC survives, leaving the pod Pending.
+	if err := e.k8s.WaitPVCGone(ctx, item.Namespace, item.PVC, 2*time.Minute); err != nil {
+		return fmt.Errorf("wait source pvc gone: %w", err)
+	}
 
 	_, pvc := buildStaticPVPVC(item, e.plan.PerformanceTiers, e.plan.Project)
-	return e.k8s.CreatePVC(ctx, pvc)
+	if err := e.k8s.CreatePVC(ctx, pvc); err != nil {
+		return err
+	}
+
+	// Patch the StatefulSet pod-template nodeSelector to the target node pool
+	// so the pod restarts on N4 after scale-up (unlike Deployments, STS does not
+	// get a RepointDeploymentPVC patch; the nodeSelector must be set separately).
+	if item.Target.NodePool != "" {
+		if err := e.k8s.PatchStatefulSetNodeSelector(ctx, item.Namespace, item.Workload, item.Target.NodePool); err != nil {
+			return fmt.Errorf("patch statefulset nodeSelector: %w", err)
+		}
+	}
+	return nil
 }
 
 // startAndWait scales the workload to 1 and waits for it to be running on the
